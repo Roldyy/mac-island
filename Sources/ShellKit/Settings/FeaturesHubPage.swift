@@ -26,6 +26,12 @@ struct FeaturesHubPage: View {
             controls
             Divider()
             List {
+                Section {
+                    IslandProfilesSection(registry: registry, preferences: ClosedIslandPreferences.shared,
+                                          defaults: AppDefaults.make() ?? .standard)
+                } header: {
+                    IslandHeader("Profils de l'île", subtitle: "Un clic règle les onglets et les indicateurs de l'île.")
+                }
                 ForEach(FeatureHub.sections(registry.descriptors, query: query), id: \.category) { section in
                     Section {
                         ForEach(section.features) { row($0) }
