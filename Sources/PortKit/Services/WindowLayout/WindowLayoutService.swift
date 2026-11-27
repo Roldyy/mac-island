@@ -87,6 +87,9 @@ final class WindowLayoutService: ObservableObject {
     private var settleTimers: [CGWindowID: Timer] = [:]
     private var gestureAssistiveMode: EnhancedUserInterfaceSuspension?
     private var ignoredAppsActivationObserver: NSObjectProtocol?
+    /// Display ids seen at the last display change; the named-layout auto-restore fires on a real change of this set.
+    private var lastDisplaySet: Set<UInt32>?
+    private var namedRestoreGeneration = 0
     /// Stamped on the press this service gives back to the system so none of
     /// our own taps mistake it for a fresh one.
     private static let syntheticEventMarker: Int64 = 0x564F5253
@@ -110,6 +113,9 @@ final class WindowLayoutService: ObservableObject {
     func syncWithPreferences() {
         WindowLayoutIgnoredApps.shared.reload()
         let available = AppFeature.windowLayout.isAvailable
+        // The display baseline of the named-layout auto-restore is taken when the feature (re)starts, never kept
+        // across a stop, so a display change made while it was off cannot trigger a restore later.
+        if available, lastDisplaySet == nil { lastDisplaySet = Self.connectedDisplayIDs() }
         let trusted = SessionActivitySupport.tapShouldRun(
             featureWanted: available,
             accessibilityGranted: AXIsProcessTrusted(),
@@ -177,6 +183,8 @@ final class WindowLayoutService: ObservableObject {
     /// the process terminates. Idempotent so permission and feature changes can
     /// call it freely.
     func suspend() {
+        namedRestoreGeneration += 1
+        lastDisplaySet = nil
         unregisterHotkeys()
         unregisterDirectionalHotkey()
         stopGestureTap()
@@ -199,6 +207,7 @@ final class WindowLayoutService: ObservableObject {
     /// tracked against the old layout is dropped and its preview hidden; the next press starts from the new
     /// screens. Never touches a window, so nothing can be moved from a stale frame.
     func displaysChanged() {
+        scheduleNamedLayoutAutoRestore()
         guard edgeSnapTap != nil || gestureTap != nil else { return }
         cancelEdgeSnapTracking()
         hideEdgeSnapPreview(immediately: true)
@@ -347,6 +356,195 @@ final class WindowLayoutService: ObservableObject {
     /// Dock Preview resolves the target from the drop location; the frame still
     /// goes through the same settling and recovery path as every Window Layout
     /// placement instead of maintaining a second AX mutation algorithm.
+    // MARK: Grid picker, Todo strip, named layouts (Mac Island)
+    // Pure maths lives in WindowLayoutGrid.swift (tested). Everything below needs Accessibility and a real window
+    // server, so it is verified by hand only.
+
+    /// Puts the focused window on a range of grid cells of the screen it is mostly on.
+    @discardableResult
+    func applyGrid(_ selection: WindowGridSelection) -> WindowLayoutResult {
+        placeFocused { visible in
+            WindowGridGeometry.rect(for: selection, grid: WindowLayoutExtrasPreferences.grid(),
+                                    visibleFrame: visible,
+                                    windowGap: WindowLayoutGaps.windowGap, screenGap: WindowLayoutGaps.screenGap)
+        }
+    }
+
+    /// Todo mode: the focused window becomes a narrow strip on one edge; the rest of the screen stays free.
+    @discardableResult
+    func applyTodo() -> WindowLayoutResult {
+        placeFocused(toggleBackOnStrip: true) { visible in
+            WindowTodoGeometry.stripRect(edge: WindowLayoutExtrasPreferences.todoEdge(),
+                                         widthFraction: WindowLayoutExtrasPreferences.todoWidthFraction(),
+                                         visibleFrame: visible, screenGap: WindowLayoutGaps.screenGap)
+        }
+    }
+
+    /// `toggleBackOnStrip`: a window already parked on the placement goes back to where it was (Todo toggle).
+    private func placeFocused(toggleBackOnStrip: Bool = false, _ rectFor: (NSRect) -> NSRect) -> WindowLayoutResult {
+        guard AXIsProcessTrusted() else { return finish(.failure(.missingAccessibility)) }
+        guard let target = focusedTarget(for: .maximize) else { return finish(.failure(.noWindow)) }
+        pruneWindowState(keeping: target.key)
+        guard let screen = bestScreen(for: target.frame) else { return finish(.failure(.failed)) }
+        let rect = rectFor(screen.visibleFrame).integral
+        let frame = axFrame(fromAppKit: rect)
+        let edgeTolerance = WindowLayoutGaps.screenGap + 2
+        if toggleBackOnStrip,
+           WindowLayoutExtras.isParked(current: appKitFrame(fromAX: target.frame), target: rect,
+                                       visibleFrame: screen.visibleFrame, tolerance: edgeTolerance,
+                                       anchorTolerance: anchorTolerance) {
+            return apply(.restore)
+        }
+        let placement = WindowLayoutExtras.placementAction(target: rect, visibleFrame: screen.visibleFrame,
+                                                           tolerance: edgeTolerance)
+        if frame == target.frame {
+            lastActions.removeValue(forKey: target.key)
+            return finish(.success(restored: false))
+        }
+        frameHistory.record(target.frame, for: target.key)
+        if setFrame(frame, targetRect: rect, screenVisibleFrame: screen.visibleFrame,
+                    action: placement,
+                    on: target.window, windowKey: target.key) {
+            lastActions.removeValue(forKey: target.key)
+            return finish(.success(restored: false))
+        }
+        frameHistory.discardLatest(for: target.key)
+        return finish(.failure(.failed))
+    }
+
+    private struct LiveWindow {
+        let window: AXUIElement
+        let key: WindowLayoutWindowKey
+        let bundleID: String
+        let title: String?
+        let rect: NSRect
+    }
+
+    static func connectedDisplayIDs() -> Set<UInt32> {
+        Set(NSScreen.screens.map { UInt32($0.displayID) }.filter { $0 != 0 })
+    }
+
+    /// Every ordinary, visible, resizable-looking window of the other regular apps (bounded AX calls).
+    private func liveWindows() -> [LiveWindow] {
+        guard let onScreen = onScreenWindowIDs() else { return [] }
+        let own = Bundle.main.bundleIdentifier
+        var result: [LiveWindow] = []
+        for app in NSWorkspace.shared.runningApplications
+        where app.activationPolicy == .regular && !app.isHidden && !app.isTerminated
+            && app.bundleIdentifier != own {
+            guard let bundleID = app.bundleIdentifier else { continue }
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(axApp, 0.35)
+            for window in windowsAttribute(axApp) ?? [] {
+                guard role(of: window) == (kAXWindowRole as String),
+                      !boolAttribute(window, kAXMinimizedAttribute as String),
+                      !boolAttribute(window, "AXFullScreen"),
+                      stringAttribute(window, kAXSubroleAttribute as String) != "AXFloatingWindow",
+                      let id = AXWindowResolver.windowID(for: window), onScreen.contains(id),
+                      let frame = frame(of: window), frame.size.width > 80, frame.size.height > 80,
+                      canSetFrame(on: window)
+                else { continue }
+                let key = WindowLayoutWindowKey(processID: app.processIdentifier,
+                                                processLaunchTime: app.launchDate?.timeIntervalSinceReferenceDate ?? 0,
+                                                windowID: id)
+                result.append(LiveWindow(window: window, key: key, bundleID: bundleID,
+                                         title: stringAttribute(window, kAXTitleAttribute as String),
+                                         rect: appKitFrame(fromAX: frame)))
+            }
+        }
+        return result
+    }
+
+    /// Saves the current windows' frames under a name (frames and window titles only), keyed to the connected displays.
+    @discardableResult
+    func saveNamedLayout(_ name: String) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let entries = liveWindows().map { WindowLayoutEntry(bundleID: $0.bundleID, title: $0.title, frame: $0.rect) }
+        // Refuses to overwrite a stored library it cannot decode.
+        return WindowLayoutExtrasPreferences.updateLibrary { library in
+            guard library.save(name: name, displays: Array(Self.connectedDisplayIDs()), entries: entries,
+                               at: Date()) else { return false }
+            // Opt-in: a new layout is restored automatically only when the person turned the switch on.
+            if WindowLayoutExtrasPreferences.autoRestoreEnabled() { library.setAutoRestore(true, named: name) }
+            return true
+        }
+    }
+
+    /// The opt-in switch for restoring layouts when the displays reconnect; applies to every saved layout.
+    func setNamedLayoutAutoRestore(_ on: Bool) {
+        PortHost.defaults.set(on, forKey: DefaultsKey.windowLayoutNamedAutoRestore)
+        WindowLayoutExtrasPreferences.updateLibrary { library in
+            library.setAutoRestoreForAll(on)
+            return true
+        }
+    }
+
+    @discardableResult
+    func deleteNamedLayout(_ name: String) -> Bool {
+        WindowLayoutExtrasPreferences.updateLibrary { library in
+            guard library.layout(named: name) != nil else { return false }
+            library.remove(named: name)
+            return true
+        }
+    }
+
+    @discardableResult
+    func restoreNamedLayout(_ name: String) -> WindowLayoutResult {
+        guard AXIsProcessTrusted() else { return finish(.failure(.missingAccessibility)) }
+        guard let layout = WindowLayoutExtrasPreferences.library().layout(named: name) else {
+            return finish(.failure(.noRestore))
+        }
+        return restore(layout)
+    }
+
+    private func restore(_ layout: NamedWindowLayout) -> WindowLayoutResult {
+        let live = liveWindows()
+        let plan = WindowLayoutRestorePlanner.plan(
+            layout: layout,
+            windows: live.enumerated().map { WindowLayoutLiveWindow(id: $0.offset, bundleID: $0.element.bundleID,
+                                                                    title: $0.element.title) },
+            visibleFrames: NSScreen.screens.map(\.visibleFrame))
+        guard !plan.isEmpty else { return finish(.failure(.noWindow)) }
+        var moved = 0
+        for step in plan {
+            let target = live[step.windowID]
+            let rect = step.frame.integral
+            let frame = axFrame(fromAppKit: rect)
+            let visible = bestScreen(for: frame)?.visibleFrame ?? rect
+            frameHistory.record(axFrame(fromAppKit: target.rect), for: target.key)
+            let placement = WindowLayoutExtras.placementAction(
+                target: rect, visibleFrame: visible, tolerance: WindowLayoutGaps.screenGap + 2)
+            // setFrame answers true when the move is under way, including a late resize the settle path is still
+            // judging: that path owns the history from here, so the undo frame survives a slow window.
+            if setFrame(frame, targetRect: rect, screenVisibleFrame: visible, action: placement,
+                        on: target.window, windowKey: target.key) {
+                lastActions.removeValue(forKey: target.key)
+                moved += 1
+            } else {
+                frameHistory.discardLatest(for: target.key)
+            }
+        }
+        return finish(moved > 0 ? .success(restored: true) : .failure(.failed))
+    }
+
+    /// After a display change, waits for the arrangement to settle, then restores the layout saved for exactly the
+    /// displays that are connected now. Only fires when the display set really changed.
+    private func scheduleNamedLayoutAutoRestore() {
+        namedRestoreGeneration += 1
+        let generation = namedRestoreGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, generation == self.namedRestoreGeneration,
+                  AppFeature.windowLayout.isAvailable else { return }
+            let current = Self.connectedDisplayIDs()
+            let previous = self.lastDisplaySet
+            self.lastDisplaySet = current
+            guard WindowLayoutExtrasPreferences.autoRestoreEnabled(), AXIsProcessTrusted(),
+                  let layout = WindowLayoutExtrasPreferences.library()
+                    .layoutToAutoRestore(previous: previous, current: current) else { return }
+            self.restore(layout)
+        }
+    }
+
     @discardableResult
     private func finish(_ result: WindowLayoutResult) -> WindowLayoutResult {
         resultGeneration += 1

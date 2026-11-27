@@ -505,6 +505,12 @@ enum DefaultsKey {
     static let windowLayoutMarginPercent = "windowLayoutMarginPercent" // per-edge percentage for margin maximize
     static let windowLayoutSideRepeatCyclesThirds = "windowLayoutSideRepeatCyclesThirds" // repeated Left/Right cycles half, 2/3, 1/3 on the same display
     static let windowLayoutIgnoredApps = "windowLayoutIgnoredApps" // apps that temporarily disable window layout while focused
+    static let windowLayoutGridColumns = "windowLayoutGridColumns" // grid picker columns (default 6, clamped 1...24)
+    static let windowLayoutGridRows = "windowLayoutGridRows" // grid picker rows (default 4, clamped 1...24)
+    static let windowLayoutTodoEdge = "windowLayoutTodoEdge" // "left" | "right": edge of the Todo strip
+    static let windowLayoutTodoWidthFraction = "windowLayoutTodoWidthFraction" // strip width as a fraction of the screen
+    static let windowLayoutNamedLayouts = "windowLayoutNamedLayouts" // JSON of NamedLayoutLibrary (frames per app; window titles only as short hashes, never in clear)
+    static let windowLayoutNamedAutoRestore = "windowLayoutNamedAutoRestore" // opt-in (default off): restore the matching layout when displays reconnect
     static let panelCollapsedSections = "panelCollapsedSections"
     static let panelCollapsedResetVersion = "panelCollapsedResetVersion"
 
@@ -1646,6 +1652,12 @@ enum Defaults {
         DefaultsKey.windowLayoutScreenGap: 0,
         DefaultsKey.windowLayoutMarginPercent: 5.0,
         DefaultsKey.windowLayoutSideRepeatCyclesThirds: false,
+        DefaultsKey.windowLayoutGridColumns: 6,
+        DefaultsKey.windowLayoutGridRows: 4,
+        DefaultsKey.windowLayoutTodoEdge: "right",
+        DefaultsKey.windowLayoutTodoWidthFraction: 0.25,
+        DefaultsKey.windowLayoutNamedLayouts: "",
+        DefaultsKey.windowLayoutNamedAutoRestore: false,
         DefaultsKey.menuBarMetricOrder: defaultMenuBarMetricOrder.joined(separator: ","),
         DefaultsKey.menuBarCombineTemperatures: true,
         DefaultsKey.menuBarSeparateMetrics: false,

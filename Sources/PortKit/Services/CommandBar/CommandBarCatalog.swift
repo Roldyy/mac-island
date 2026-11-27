@@ -673,6 +673,23 @@ enum CommandBarCatalog {
                         }
                     }))
             }
+            // Grid picker, Todo mode and named layouts: no Settings page, the bar is their door.
+            func beep(_ result: WindowLayoutResult) {
+                if case .failure = result { NSSound.beep() }
+            }
+            let service = WindowLayoutService.shared
+            entries.append(contentsOf: WindowLayoutExtrasEntries.build(
+                library: WindowLayoutExtrasPreferences.library(),
+                grid: WindowLayoutExtrasPreferences.grid(),
+                autoRestore: WindowLayoutExtrasPreferences.autoRestoreEnabled(),
+                language: language, areaTitle: layoutArea, trouble: axTrouble, now: Date.init,
+                actions: WindowLayoutExtrasActions(
+                    grid: { selection in afterBeat { beep(service.applyGrid(selection)) } },
+                    todo: { afterBeat { beep(service.applyTodo()) } },
+                    save: { name in afterBeat { if !service.saveNamedLayout(name) { NSSound.beep() } } },
+                    restore: { name in afterBeat { beep(service.restoreNamedLayout(name)) } },
+                    delete: { name in _ = service.deleteNamedLayout(name) },
+                    setAutoRestore: { service.setNamedLayoutAutoRestore($0) })))
         }
 
         if AppFeature.appUpdates.isAvailable {
