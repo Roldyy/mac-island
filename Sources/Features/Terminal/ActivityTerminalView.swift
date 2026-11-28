@@ -11,6 +11,8 @@ import SwiftTerm
 final class ActivityTerminalView: LocalProcessTerminalView {
     private(set) var lastOutputAt = Date()
     var onClick: (() -> Void)?
+    /// The tab shortcuts (new, close, next, previous, pick): the view only reports them, `TerminalTabs` acts.
+    var onTabCommand: ((TerminalKeyAction) -> Void)?
 
     private let fontSize = TerminalFontSize(defaults: AppDefaults.make() ?? .standard)
     private var toastLabel: NSTextField?
@@ -92,8 +94,11 @@ final class ActivityTerminalView: LocalProcessTerminalView {
     private func handleShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
               let action = TerminalKeyRouting.action(
-                modifiers: event.modifierFlags, key: event.charactersIgnoringModifiers, hasSelection: hasSelection)
+                modifiers: event.modifierFlags, key: event.charactersIgnoringModifiers, hasSelection: hasSelection,
+                keyCode: event.keyCode)
         else { return false }
+        // A held key repeats keyDown: consumed, but a repeat never opens or closes a tab (see `allowsRepeat`).
+        if event.isARepeat, !TerminalKeyRouting.allowsRepeat(action) { return true }
         perform(action)
         return true
     }
@@ -105,6 +110,7 @@ final class ActivityTerminalView: LocalProcessTerminalView {
         case .selectAll: selectAll(nil)
         case .clear: clearScreen()
         case .interrupt: send(data: [0x03][...])
+        case .newTab, .closeTab, .nextTab, .previousTab, .selectTab: onTabCommand?(action)
         case .fontLarger, .fontSmaller, .fontReset:
             let size = TerminalFontSize.next(fontSize.current, action: action)
             fontSize.current = size

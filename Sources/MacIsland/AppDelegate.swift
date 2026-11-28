@@ -308,18 +308,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 island?.open()
             }
         })
-        // Independent terminal windows: a command-bar entry to open one, and the last session's windows come back
-        // (new shells, same folders) without taking the keyboard from whatever the user is doing at launch.
+        // Terminal tabs: a command-bar entry opens a new one (and the island on the Terminal tab).
         CommandBarFeature.register(commands: [
-            BarCommand(id: "terminal.newWindow", title: "Nouvelle fenêtre terminal",
-                       keywords: ["terminal", "fenêtre", "window", "shell", "nouveau"]) {
-                TerminalWindowManager.shared.openNewWindow()
+            BarCommand(id: "terminal.newTab", title: "Nouvel onglet terminal",
+                       keywords: ["terminal", "onglet", "tab", "shell", "nouveau"]) { [weak island] in
+                TerminalTabs.shared.newTab()
+                navigation.open(tabID: TerminalFeature.pageID)
+                island?.open()
             }
         ])
-        // Features below the app (Settings, feature runtime) ask the terminals through these two hooks.
-        QuitGate.confirm = { TerminalWindowManager.shared.confirmQuit() }
-        QuitGate.willDiscardPreferences = { TerminalWindowManager.shared.forgetLayout() }
-        TerminalWindowManager.shared.restoreLayout()
+        // Features below the app (Settings, feature runtime) ask the terminals before they relaunch the app.
+        QuitGate.confirm = { TerminalTabs.shared.confirmQuit() }
+        // A build that opened terminals in separate windows saved a layout: it means nothing now.
+        TerminalTabs.removeLegacyWindowPreferences(AppDefaults.make() ?? .standard)
     }
 
     // MARK: - Island gestures
@@ -417,14 +418,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ambient.setClaudeSessionOpen(open)
     }
 
-    /// A program still running in a terminal (a window or the island tab) is asked about before the app quits.
+    /// A program still running in any terminal tab is asked about before the app quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        TerminalWindowManager.shared.confirmQuit() ? .terminateNow : .terminateCancel
+        TerminalTabs.shared.confirmQuit() ? .terminateNow : .terminateCancel
     }
 
     /// Cleaning mode must never outlive the app.
     func applicationWillTerminate(_ notification: Notification) {
-        TerminalWindowManager.shared.prepareForTermination()  // layout written once, before the windows go with the process
         PortCleaningMode.stop()
         // The hook must stop waiting for an island that is gone (it also notices a stale heartbeat after 8 s).
         ClaudeApprovalStore.shared.release("shell")
@@ -456,7 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return {
             // Asked BEFORE the new copy starts: `applicationShouldTerminate` can still cancel, but by then the
             // replacement is already running and two copies would stay open.
-            guard TerminalWindowManager.shared.confirmQuit() else { return }
+            guard TerminalTabs.shared.confirmQuit() else { return }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
             NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in

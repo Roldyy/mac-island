@@ -9,7 +9,7 @@ struct TerminalTabView: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                TerminalWindowListView(manager: .shared)
+                TerminalTabBar(tabs: .shared)
                 Button {
                     reset()
                 } label: {
@@ -21,10 +21,10 @@ struct TerminalTabView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white.opacity(0.75))
-                .help("Ferme ce terminal et en ouvre un neuf, propre, dans votre dossier personnel")
+                .help("Ferme le terminal de cet onglet et en ouvre un neuf, propre, dans votre dossier personnel")
                 .accessibilityLabel("Réinitialiser le terminal")
                 Button {
-                    TerminalSession.shared.clear()
+                    TerminalTabs.shared.active.session.clear()
                 } label: {
                     Label("Nettoyer", systemImage: "eraser")
                         .font(.system(size: 11, weight: .medium))
@@ -36,12 +36,13 @@ struct TerminalTabView: View {
                 .help("Efface l'écran et l'historique du terminal")
                 .accessibilityLabel("Nettoyer le terminal")
             }
-            TerminalHostView()
+            TerminalHostView(tabs: .shared)
         }
     }
 
+    /// Resets the ACTIVE tab's terminal.
     private func reset() {
-        let session = TerminalSession.shared
+        let session = TerminalTabs.shared.active.session
         if confirmingProgram == nil, case .confirm(let process) = session.resetDecision() {
             confirmingProgram = process
             Task {

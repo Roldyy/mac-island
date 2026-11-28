@@ -17,7 +17,7 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
     private var terminalView: ActivityTerminalView?
     private var exited = false
     /// Called on the main actor when the shell ends by itself (the user typed `exit`). Not called by `end()`,
-    /// `resetToFresh()` or a profile restart. A terminal window uses it to close itself.
+    /// `resetToFresh()` or a profile restart. A terminal tab uses it to close itself.
     var onExit: (@MainActor () -> Void)?
     private let makeView: MakeView
     private let startShell: StartShell
@@ -68,23 +68,30 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
     }
 
     /// Same as `ensureRunning()`, but a new shell starts in `directory` (the home folder when it is not a folder).
-    /// Used by the terminal windows, which reopen where they were.
+    /// Used by new terminal tabs, which open in the folder of the tab that was active.
     func ensureRunning(directory: String) -> ActivityTerminalView {
         if let view = terminalView, !exited { return view }
         return start(directory: TerminalProcessInfo.usableDirectory(directory))
     }
 
     /// The shell's current folder (the home folder when there is no shell or it cannot be read). Read from the
-    /// process only, never checked on disk: a terminal window asks every two seconds, and a `stat` on a network
+    /// process only, never checked on disk: the tab bar asks every two seconds, and a `stat` on a network
     /// share that went away would freeze the app. `ensureRunning(directory:)` validates a folder when it is used.
     var currentDirectory: String {
         guard hasSession else { return NSHomeDirectory() }
         return TerminalProcessInfo.currentDirectory(of: shellPid) ?? NSHomeDirectory()
     }
 
+    /// Whether this session's terminal view is the window's first responder right now, so that the keyboard can
+    /// follow the user to another tab when this one goes away.
+    var viewHasKeyboardFocus: Bool {
+        guard let view = terminalView else { return false }
+        return view.window?.firstResponder === view
+    }
+
     /// Ends the shell for good, with no replacement: the foreground program and the shell get SIGHUP, the PTY closes
     /// and the shell is reaped off the main thread (same sequence as a reset, see `TerminalShellTerminator`).
-    /// Used when a terminal window closes. Safe to call twice.
+    /// Used when a terminal tab closes. Safe to call twice.
     func end() {
         guard let old = terminalView else { return }
         let wasRunning = !exited
@@ -154,6 +161,7 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
         let frame = old.frame
         let mask = old.autoresizingMask
         let onClick = old.onClick
+        let onTabCommand = old.onTabCommand  // the island's host only wires these when it re-attaches a view
 
         // Read before ending anything: SwiftTerm's terminate() closes the PTY and forgets its descriptor.
         let wasRunning = !exited
@@ -172,6 +180,7 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
 
         let view = start(directory: directory)
         view.onClick = onClick
+        view.onTabCommand = onTabCommand
         if let host {
             view.frame = frame
             view.autoresizingMask = mask

@@ -20,8 +20,8 @@ public enum TerminalFeature {
 
     @MainActor private static let sharedStatus = ClaudeStatusModel()
 
-    /// A colour profile applies to the island's shell and to every terminal window.
+    /// A colour profile applies to every tab's terminal (the first tab is the shared session).
     @MainActor private static let profilesModel = TerminalProfilesModel(
         store: TerminalProfileStore.standard(),
-        session: AllTerminalsRestarter(terminals: { [TerminalSession.shared] + TerminalWindowManager.shared.sessions }))
+        session: AllTerminalsRestarter(terminals: { TerminalTabs.shared.sessions }))
 }
