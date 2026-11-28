@@ -1,14 +1,18 @@
 import AppKit
+import IslandKit
 import IslandUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "Profil de couleurs" part of the Terminal Settings page: import, preview, apply with restart, reset, list.
+/// The Terminal Settings page: terminal windows, then the colour profile (import, preview, apply with restart,
+/// reset, list).
 struct TerminalSettingsBody: View {
     @Bindable var model: TerminalProfilesModel
+    @State private var reopenWindows = TerminalLayoutStore(defaults: AppDefaults.make() ?? .standard).reopenEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: IslandSpacing.l) {
+            windowsCard
             importCard
             if let pending = model.pending {
                 TerminalColorProfilePreview(content: TerminalColorProfilePreviewContent(pending))
@@ -18,6 +22,32 @@ struct TerminalSettingsBody: View {
             if !model.library.profiles.isEmpty { listCard }
         }
         .onAppear { model.reload() }
+    }
+
+    // MARK: Windows
+
+    private var windowsCard: some View {
+        IslandCard {
+            VStack(alignment: .leading, spacing: IslandSpacing.s) {
+                IslandHeader(
+                    "Fenêtres terminal",
+                    subtitle: "Chaque fenêtre a son propre shell. Les programmes en cours ne survivent pas à un redémarrage de Mac Island : la fermeture demande confirmation quand l’un d’eux tourne encore.")
+                IslandRow("Rouvrir les fenêtres au lancement", subtitle: "Même taille, même position, même dossier, avec un shell neuf.", symbol: "macwindow.on.rectangle") {
+                    Toggle("", isOn: $reopenWindows)
+                        .labelsHidden()
+                        .accessibilityLabel("Rouvrir les fenêtres terminal au lancement")
+                }
+                HStack {
+                    Button("Nouvelle fenêtre terminal") { TerminalWindowManager.shared.openNewWindow() }
+                        .buttonStyle(IslandButtonStyle())
+                        .accessibilityLabel("Ouvrir une nouvelle fenêtre terminal")
+                    Spacer()
+                }
+            }
+        }
+        .onChange(of: reopenWindows) { _, enabled in
+            TerminalLayoutStore(defaults: AppDefaults.make() ?? .standard).reopenEnabled = enabled
+        }
     }
 
     // MARK: Import

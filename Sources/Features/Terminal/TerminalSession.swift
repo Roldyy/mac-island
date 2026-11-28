@@ -16,6 +16,9 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
 
     private var terminalView: ActivityTerminalView?
     private var exited = false
+    /// Called on the main actor when the shell ends by itself (the user typed `exit`). Not called by `end()`,
+    /// `resetToFresh()` or a profile restart. A terminal window uses it to close itself.
+    var onExit: (@MainActor () -> Void)?
     private let makeView: MakeView
     private let startShell: StartShell
     private let activeProfile: @MainActor () -> TerminalColorProfile?
@@ -62,6 +65,40 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
     func ensureRunning() -> ActivityTerminalView {
         if let view = terminalView, !exited { return view }
         return start(directory: NSHomeDirectory())
+    }
+
+    /// Same as `ensureRunning()`, but a new shell starts in `directory` (the home folder when it is not a folder).
+    /// Used by the terminal windows, which reopen where they were.
+    func ensureRunning(directory: String) -> ActivityTerminalView {
+        if let view = terminalView, !exited { return view }
+        return start(directory: TerminalProcessInfo.usableDirectory(directory))
+    }
+
+    /// The shell's current folder (the home folder when there is no shell or it cannot be read). Read from the
+    /// process only, never checked on disk: a terminal window asks every two seconds, and a `stat` on a network
+    /// share that went away would freeze the app. `ensureRunning(directory:)` validates a folder when it is used.
+    var currentDirectory: String {
+        guard hasSession else { return NSHomeDirectory() }
+        return TerminalProcessInfo.currentDirectory(of: shellPid) ?? NSHomeDirectory()
+    }
+
+    /// Ends the shell for good, with no replacement: the foreground program and the shell get SIGHUP, the PTY closes
+    /// and the shell is reaped off the main thread (same sequence as a reset, see `TerminalShellTerminator`).
+    /// Used when a terminal window closes. Safe to call twice.
+    func end() {
+        guard let old = terminalView else { return }
+        let wasRunning = !exited
+        let pid = old.process.shellPid
+        let foreground = wasRunning ? foregroundGroup(old.process.childfd) : nil
+        old.processDelegate = nil
+        if wasRunning {
+            let target = terminator.hangUp(shellPid: pid, foregroundGroup: foreground)
+            old.terminate()
+            terminator.reap(target)
+        }
+        old.removeFromSuperview()
+        terminalView = nil
+        exited = true
     }
 
     private func start(directory: String) -> ActivityTerminalView {
@@ -162,6 +199,7 @@ final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, Termina
             guard source === terminalView else { return }
             exited = true
             NotificationCenter.default.post(name: ClaudeStatusModel.sessionChanged, object: self)
+            onExit?()
         }
     }
 }

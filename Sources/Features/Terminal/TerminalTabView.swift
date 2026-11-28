@@ -9,7 +9,7 @@ struct TerminalTabView: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                Spacer()
+                TerminalWindowListView(manager: .shared)
                 Button {
                     reset()
                 } label: {

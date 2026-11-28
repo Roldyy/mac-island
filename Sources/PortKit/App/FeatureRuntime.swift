@@ -3,6 +3,7 @@
 // Derived from Vorssaint (c) 2026 Vorssaint, GPL-3.0-or-later. Modified for Mac Island.
 
 import AppKit
+import IslandKit
 
 /// Bridges the pure feature catalog to the live singletons. Every binding is
 /// a closure, so merely mentioning a feature never instantiates its service:
@@ -48,6 +49,9 @@ final class FeatureRuntime: ObservableObject {
     /// first: a reopen that arrives while the app is still here does nothing,
     /// and the restart ends as a plain quit.
     func relaunchApp() {
+        // Asked before the helper starts: it reopens the app 20 s at most after this call, so a cancel (or a late
+        // answer) afterwards would leave two copies, or an app that quits and never comes back.
+        guard MainActor.assumeIsolated({ QuitGate.confirm() }) else { return }
         let path = Bundle.main.bundlePath
         // Its own session: the reopen fires after we terminate, so the child
         // has to outlive the session it was started from. It gives up if we

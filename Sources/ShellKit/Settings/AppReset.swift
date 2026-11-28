@@ -69,6 +69,9 @@ public struct AppReset {
 
     /// Permissions, preferences and support folders, then the app to the Trash, then quit.
     public func uninstallCompletely(finished: @escaping @MainActor (Outcome) -> Void) {
+        // First: anything the app would write back at quit (the terminal windows' layout) must be dropped, or it
+        // lands in the preferences file again right after the wipe below.
+        QuitGate.willDiscardPreferences()
         clearPermissions()
         for folder in supportFolders { environment.removeFolder(folder) }
         environment.removePreferences(bundleID)

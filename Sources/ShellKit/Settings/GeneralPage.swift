@@ -1,4 +1,5 @@
 import AppKit
+import IslandKit
 import IslandUI
 import SwiftUI
 
@@ -182,7 +183,8 @@ struct GeneralPage: View {
             SettingsCard {
                 VStack(alignment: .leading, spacing: IslandSpacing.s) {
                     HStack(spacing: IslandSpacing.s) {
-                        Button("Relancer Mac Island") { relaunchFailed = !AppLifecycle.relaunch() }
+                        // Asked BEFORE the new copy starts: a cancel after it would leave two copies running.
+                        Button("Relancer Mac Island") { if QuitGate.confirm() { relaunchFailed = !AppLifecycle.relaunch() } }
                             .buttonStyle(IslandButtonStyle())
                             .disabled(!AppLifecycle.canRelaunch)
                         Button("Quitter Mac Island") { AppLifecycle.quit() }
