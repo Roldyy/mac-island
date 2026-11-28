@@ -84,6 +84,9 @@ public final class TerminalWindowManager: ObservableObject {
         self.makeHandle = makeHandle
     }
 
+    /// The shell of every open window (the island tab's is `TerminalSession.shared`).
+    var sessions: [TerminalSession] { handles.map(\.session) }
+
     public var windows: [TerminalWindowInfo] {
         handles.map { TerminalWindowInfo(id: $0.id, title: $0.title, pinned: $0.pinned) }
     }

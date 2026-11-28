@@ -100,7 +100,7 @@ struct TerminalSettingsBody: View {
             VStack(alignment: .leading, spacing: IslandSpacing.s) {
                 IslandHeader(
                     "Un programme est en cours",
-                    subtitle: "« \(confirmation.process) » tourne dans le terminal. Redémarrer le terminal l’arrêtera et le travail non enregistré sera perdu.")
+                    subtitle: "En cours dans vos terminaux : « \(confirmation.process) ». Redémarrer les terminaux arrêtera ces programmes et le travail non enregistré sera perdu.")
                 HStack(spacing: IslandSpacing.s) {
                     Button("Redémarrer quand même") { model.confirmRestart() }
                         .buttonStyle(IslandButtonStyle(.destructive))
