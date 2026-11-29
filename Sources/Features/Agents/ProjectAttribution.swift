@@ -17,6 +17,9 @@ protocol RepoProbe: Sendable {
     func canRead(_ directory: String) -> Bool
     /// The path exists and is a file (a Grep can name a single file in its `path`). A missing path is not a file.
     func isFile(_ path: String) -> Bool
+    /// The path exists, listable or not. Tells a folder that was deleted or renamed (it exists no more) from one
+    /// macOS refuses to list (it exists, and nothing may be concluded from its contents).
+    func exists(_ path: String) -> Bool
 }
 
 struct DiskRepoProbe: RepoProbe {
@@ -27,6 +30,8 @@ struct DiskRepoProbe: RepoProbe {
     func canRead(_ directory: String) -> Bool {
         (try? FileManager.default.contentsOfDirectory(atPath: directory)) != nil
     }
+
+    func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
     func isFile(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
@@ -133,7 +138,10 @@ final class ProjectResolver: @unchecked Sendable {
                                     parent: index == 0 ? launchName : Self.clean(directories[index - 1]))
             }
         }
-        guard canRead(launchPath + "/" + first) else { return nil }
+        // A folder that is gone (renamed, deleted since the session) keeps its name; one that exists but cannot be
+        // listed says nothing.
+        let firstPath = launchPath + "/" + first
+        if !canRead(firstPath), probe.exists(firstPath) { return nil }
         return ProjectLabel(name: Self.clean(first), parent: launchName)
     }
 

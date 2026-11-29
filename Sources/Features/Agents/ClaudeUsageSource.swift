@@ -13,6 +13,8 @@ struct ClaudeUsageSource: UsageSource {
     var workers = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount - 1))
     /// Minimum time between two progress reports (a report costs a merge and a snapshot build).
     var reportInterval: TimeInterval = 1
+    /// Names the project of each record from the files it touched (the disk is probed through it).
+    var resolver: ProjectResolver = .shared
     let cache = UsageFileCache()
 
     init(directory: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -176,7 +178,19 @@ struct ClaudeUsageSource: UsageSource {
         let seed = offset > 0 ? base.committed.records.last.flatMap { record in
             record.project.isEmpty ? nil : ProjectLabel(name: record.project, parent: record.projectParent)
         } : nil
-        guard let fresh = try? ClaudeUsageParser.parse(file: info.url, from: offset, seed: seed) else { return nil }
+        guard var fresh = try? ClaudeUsageParser.parse(file: info.url, from: offset, seed: seed, resolver: resolver)
+        else { return nil }
+        // A refresh can land in the middle of a message: its earlier lines are cached, its later ones are new. The
+        // votes for its project and the merge of its lines live in the parser that read the first part, so a
+        // message split like that is read again from the start of the file (rare: only when a session is writing).
+        if offset > 0, let first = fresh.committed.records.first?.messageID,
+           first == base.committed.records.last?.messageID {
+            guard let whole = try? ClaudeUsageParser.parse(file: info.url, from: 0, seed: nil, resolver: resolver)
+            else { return nil }
+            fresh = whole
+            base = ClaudeUsageParser.FileParse()
+            offset = 0
+        }
         base.committed.append(fresh.committed)
         // The same fill-in a cold read does, over the cached part and the new one together.
         if offset > 0, ClaudeUsageParser.isSubagentTranscript(info.url) {

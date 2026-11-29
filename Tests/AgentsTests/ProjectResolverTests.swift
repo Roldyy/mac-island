@@ -7,6 +7,8 @@ final class FakeRepoProbe: RepoProbe, @unchecked Sendable {
     var repos: Set<String>
     var unreadable: Set<String> = []
     var files: Set<String> = []
+    /// Paths that do not exist (a deleted or renamed folder): not listable, and `exists` says so.
+    var missing: Set<String> = []
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
 
@@ -17,7 +19,9 @@ final class FakeRepoProbe: RepoProbe, @unchecked Sendable {
         return repos.contains(directory)
     }
 
-    func canRead(_ directory: String) -> Bool { !unreadable.contains(directory) }
+    func canRead(_ directory: String) -> Bool { !unreadable.contains(directory) && !missing.contains(directory) }
+
+    func exists(_ path: String) -> Bool { !missing.contains(path) }
 
     func isFile(_ path: String) -> Bool { files.contains(path) }
 
@@ -251,5 +255,14 @@ final class FakeRepoProbe: RepoProbe, @unchecked Sendable {
         #expect(resolver.label(forPath: "/work/code/autres/mac-island/b.swift", tool: .write, launch: launch)
             == ProjectLabel(name: "mac-island", parent: "autres"))
         #expect(probe.calls("/work/code/autres/mac-island") == 1)   // a positive answer is kept
+    }
+
+    @Test func aDeletedFolderKeepsItsNameWhileARefusedOneGivesNoSignal() {
+        let (resolver, probe) = resolver([])
+        probe.missing = ["/work/code/old_proj"]       // renamed or removed since the session
+        probe.unreadable = ["/work/code/skills"]      // exists, but macOS will not list it
+        #expect(resolver.label(forPath: "/work/code/old_proj/y.py", tool: .write, launch: launch)
+            == ProjectLabel(name: "old_proj", parent: "code"))
+        #expect(resolver.label(forPath: "/work/code/skills/y.py", tool: .write, launch: launch) == nil)
     }
 }
