@@ -31,14 +31,21 @@ enum ClaudeUsageParser {
                 var type: String?
                 var name: String?
                 var command: String?
+                /// The file a Read / Edit / Write / NotebookEdit call touched. Used to name the project, never kept.
+                var path: String?
+                /// The folder a Grep / Glob / LS call searched (its `path`). Same use, never kept.
+                var folder: String?
                 private enum Keys: String, CodingKey { case type, name, input }
-                private enum InputKeys: String, CodingKey { case command }
+                private enum InputKeys: String, CodingKey { case command, file_path, notebook_path, path }
                 init(from decoder: Decoder) throws {
                     let c = try decoder.container(keyedBy: Keys.self)
                     type = try? c.decode(String.self, forKey: .type)
                     name = try? c.decode(String.self, forKey: .name)
-                    command = (try? c.nestedContainer(keyedBy: InputKeys.self, forKey: .input))
-                        .flatMap { try? $0.decode(String.self, forKey: .command) }
+                    let input = try? c.nestedContainer(keyedBy: InputKeys.self, forKey: .input)
+                    command = input.flatMap { try? $0.decode(String.self, forKey: .command) }
+                    path = input.flatMap { (try? $0.decode(String.self, forKey: .file_path))
+                        ?? (try? $0.decode(String.self, forKey: .notebook_path)) }
+                    folder = input.flatMap { try? $0.decode(String.self, forKey: .path) }
                 }
             }
             struct Content: Decodable {
@@ -180,20 +187,61 @@ enum ClaudeUsageParser {
     /// pathological file from growing the arrays without bound. Records past it are counted in `malformedLines`.
     static let maxRecordsPerFile = 250_000
 
-    static func parse(file url: URL, from offset: UInt64 = 0, maxRecords: Int = maxRecordsPerFile) throws -> FileParse {
+    /// `seed` is the project the session was in when the cached part of this file ended (a resumed read starts
+    /// from it). The launch folder comes from the transcript's own folder name; a folder that is not an encoded
+    /// path (a test tree, another layout) keeps the plain cwd rule.
+    static func parse(file url: URL, from offset: UInt64 = 0, maxRecords: Int = maxRecordsPerFile,
+                      seed: ProjectLabel? = nil, resolver: ProjectResolver = .shared) throws -> FileParse {
         var out = FileParse()
+        let launch = launchFolder(of: url)
         // Streams: a message id repeated once per content block is folded into one record as the lines arrive,
         // so the array never holds the repeats (they were the bulk of a transient copy per big file).
-        let parser = LineParser(deduplicating: true, maxRecords: maxRecords)
+        let parser = LineParser(deduplicating: true, maxRecords: maxRecords, launch: launch, resolver: resolver, seed: seed)
         let outcome = try JSONLStream.read(url: url, from: offset) { parser.consume($0, into: &out.committed) }
         out.committed.malformedLines += outcome.oversizedLines
         out.committedOffset = outcome.committedOffset
+        if offset == 0, isSubagentTranscript(url) { backfillLeading(&out.committed.records) }
         if let tail = outcome.tail {
             var scratch = Result()
-            LineParser(deduplicating: false, maxRecords: maxRecords).consume(tail, into: &scratch)
+            // Same session state as the committed part, so the tail names its project the same way.
+            LineParser(deduplicating: false, maxRecords: maxRecords, launch: launch, resolver: resolver,
+                       seed: parser.carried).consume(tail, into: &scratch)
             out.tail = scratch
         }
         return out
+    }
+
+    /// A subagent's transcript, kept in `<launch>/<session>/subagents/`.
+    static func isSubagentTranscript(_ file: URL) -> Bool { file.path.contains("/subagents/") }
+
+    /// A subagent starts with no context: its first messages, before it read or searched anything, hold the
+    /// "general" label. It works on one project, so they take the first real project it names. Works on the
+    /// records alone, so a file read whole and the same file resumed after a refresh give the same labels. A main
+    /// session is never filled in: its opening (planning, research) belongs to no project in particular.
+    static func backfillLeading(_ records: inout [UsageRecord]) {
+        func isGeneral(_ record: UsageRecord) -> Bool { record.projectParent.isEmpty && record.project.hasSuffix(" (général)") }
+        var end = 0
+        while end < records.count, isGeneral(records[end]) { end += 1 }
+        guard end > 0, end < records.count, !records[end].projectParent.isEmpty else { return }
+        let name = Interner.shared.intern(records[end].project), parent = Interner.shared.intern(records[end].projectParent)
+        for index in 0..<end {
+            records[index].project = name
+            records[index].projectParent = parent
+        }
+    }
+
+    /// The encoded launch folder: the nearest folder above the transcript whose name looks like one (Claude Code
+    /// starts it with a dash, the encoded leading slash). A subagent's transcript sits deeper, in
+    /// `<launch>/<session>/subagents/`: most of the files of a real log are of that kind.
+    static func launchFolder(of file: URL) -> String? {
+        var folder = file.deletingLastPathComponent()
+        for _ in 0..<4 {
+            let name = folder.lastPathComponent
+            if name.hasPrefix("-"), name.count > 1 { return name }
+            if name == "projects" || name == "/" || name.isEmpty { return nil }
+            folder = folder.deletingLastPathComponent()
+        }
+        return nil
     }
 
     /// Model and project names repeat across every record: one shared string each instead of a heap copy per
@@ -216,10 +264,74 @@ enum ClaudeUsageParser {
         private let maxRecords: Int
         /// message id -> index in the result being filled (streaming mode only, one result per parser).
         private var index: [String: Int] = [:]
+        /// The encoded launch folder, nil = no sub-project detail (the plain cwd rule).
+        private let launch: String?
+        private let resolver: ProjectResolver
+        /// The project the session was last seen in: a message with no file of its own carries it forward.
+        private var carry: ProjectLabel?
+        /// Ids whose project came from a file they touched (it wins over a carried one on a later line).
+        private var touchedIDs: Set<String> = []
+        /// The votes of the message being read. Claude Code writes ONE content block per line, repeating the message
+        /// id, so the files a message touched are spread over its lines: the tally lives across them.
+        private var tallyID: String?
+        private var tally: [ProjectLabel: Int] = [:]
+        private var tallyOrder: [ProjectLabel] = []
 
-        init(deduplicating: Bool = false, maxRecords: Int = ClaudeUsageParser.maxRecordsPerFile) {
+        init(deduplicating: Bool = false, maxRecords: Int = ClaudeUsageParser.maxRecordsPerFile,
+             launch: String? = nil, resolver: ProjectResolver = .shared, seed: ProjectLabel? = nil) {
             self.deduplicating = deduplicating
             self.maxRecords = maxRecords
+            self.launch = launch
+            self.resolver = resolver
+            // Only a real project (it has a parent) is a context to continue: an old-rule or general label is not,
+            // and continuing from it would make a resumed read differ from a cold one.
+            self.carry = seed.flatMap { $0.parent.isEmpty ? nil : $0 }
+        }
+
+        var carried: ProjectLabel? { carry }
+
+        /// Tools whose `file_path` says which project a message worked on.
+        private static let writeTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+        /// Tools that search a folder: its `path` says where.
+        private static let folderTools: Set<String> = ["Grep", "Glob", "LS"]
+
+        /// The project of one line: the file it touched (the most touched when several), else the folder the
+        /// session `cd`'d into, else the last project of the session, else where it was launched.
+        private func label(for line: Line) -> (label: ProjectLabel?, fromFile: Bool) {
+            guard let launch else { return (nil, false) }
+            let id = line.message?.id
+            if id == nil || id != tallyID { tally = [:]; tallyOrder = []; tallyID = id }
+            for item in line.message?.content?.items ?? [] where item.type == "tool_use" {
+                guard let name = item.name else { continue }
+                let found: ProjectLabel?
+                if Self.writeTools.contains(name), let path = item.path {
+                    found = resolver.label(forPath: path, tool: .write, launch: launch)
+                } else if name == "Read", let path = item.path {
+                    found = resolver.label(forPath: path, tool: .read, launch: launch)
+                } else if Self.folderTools.contains(name), let folder = item.folder {
+                    found = resolver.label(forPath: folder, tool: .read, launch: launch, isDirectory: true)
+                } else {
+                    continue
+                }
+                guard let found else { continue }
+                if tally[found] == nil { tallyOrder.append(found) }
+                tally[found, default: 0] += 1
+            }
+            // The most touched project of the message so far (a tie keeps the first one seen).
+            if let best = tallyOrder.max(by: { tally[$0, default: 0] < tally[$1, default: 0] }) {
+                carry = best
+                return (best, true)
+            }
+            guard let cwd = line.cwd else { return (carry, false) }
+            switch resolver.directory(cwd, launch: launch) {
+            case .project(let label):
+                carry = label
+                return (label, false)
+            case .atLaunch(let general):
+                return (carry ?? general, false)   // back at the launch folder: the last project stays the context
+            case .outside:
+                return (carry, false)
+            }
         }
 
         private let withFraction: ISO8601DateFormatter = {
@@ -274,6 +386,7 @@ enum ClaudeUsageParser {
                 result.malformedLines += 1
                 return
             }
+            let resolved = label(for: line)
             let record = UsageRecord(
                 messageID: line.message?.id,
                 model: Interner.shared.intern(line.message?.model ?? "unknown"),
@@ -282,7 +395,8 @@ enum ClaudeUsageParser {
                 outputTokens: usage.output_tokens ?? 0,
                 cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
                 cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-                project: Interner.shared.intern(line.cwd.map(ClaudeText.folderName(fromCwd:)) ?? ""),
+                project: Interner.shared.intern(resolved.label?.name ?? line.cwd.map(ClaudeText.folderName(fromCwd:)) ?? ""),
+                projectParent: Interner.shared.intern(resolved.label?.parent ?? ""),
                 attributionAgent: line.attributionAgent?.value.map(Interner.shared.intern),
                 attributionSkill: line.attributionSkill?.value.map(Interner.shared.intern),
                 attributionMcpServer: line.attributionMcpServer?.value.map(Interner.shared.intern),
@@ -295,12 +409,28 @@ enum ClaudeUsageParser {
             if let id = record.messageID, let at = index[id] {
                 // Each line of one message is a distinct content block: the Bash calls of all of them count.
                 let binaries = result.records[at].cliBinaries + record.cliBinaries
-                if record.outputTokens > result.records[at].outputTokens { result.records[at] = record }
+                // The message keeps the project of the file it touched, whichever line holds the fuller usage:
+                // the usage and the tool call are usually on different lines of the same message.
+                var project = (name: result.records[at].project, parent: result.records[at].projectParent)
+                if record.outputTokens > result.records[at].outputTokens {
+                    result.records[at] = record
+                    if !touchedIDs.contains(id) { project = (record.project, record.projectParent) }
+                }
+                if resolved.fromFile {
+                    // The tally already holds the votes of the earlier lines: this is the message's best project.
+                    project = (record.project, record.projectParent)
+                    touchedIDs.insert(id)
+                }
+                result.records[at].project = project.name
+                result.records[at].projectParent = project.parent
                 result.records[at].cliBinaries = binaries
             } else if result.records.count >= maxRecords {
                 result.malformedLines += 1
             } else {
-                if let id = record.messageID { index[id] = result.records.count }
+                if let id = record.messageID {
+                    index[id] = result.records.count
+                    if resolved.fromFile { touchedIDs.insert(id) }
+                }
                 result.records.append(record)
             }
         }

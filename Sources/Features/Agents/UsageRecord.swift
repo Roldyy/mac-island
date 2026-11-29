@@ -22,6 +22,9 @@ struct UsageRecord: Equatable, Sendable {
     var cacheReadTokens: Int
     /// Last path component of the working directory, never a full path. Empty when the log has none.
     var project: String = ""
+    /// The folder above the project's repo ("autres" for "autres › mac-island"), a name like `project`. Empty when
+    /// the log gave no sub-project detail (an older cache, a session with no launch folder).
+    var projectParent: String = ""
     var agent: UsageAgent = .claude
     /// MIS_0120: who the request ran for, as Claude Code logs it (names only, all nil on a main-session request or
     /// an older log). Same fields its own /usage screen groups by.

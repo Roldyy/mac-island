@@ -11,9 +11,10 @@ import Foundation
 /// binaries (u16 count, then u32 indexes). Version 3 adds, after each file's records, its hook runs (committed
 /// and tail counts, then per run: timestamp f64, name and event indexes u32, duration u32, failed u16, uuid like
 /// the message id).
+/// Version 4 (MIS_0126) adds, right after the project index, the index of the project's parent folder name.
 /// Anything that does not parse, check out or match the version is rejected whole: a cache is never repaired.
 enum UsageCacheCodec {
-    static let version: UInt32 = 3
+    static let version: UInt32 = 4
     private static let magic: [UInt8] = Array("MISU".utf8)
     private static let headerSize = 4 + 4 + 8 + 8
     private static let noID: UInt16 = 0xFFFF
@@ -61,6 +62,7 @@ enum UsageCacheCodec {
                 files.u32(UInt32(clamping: record.cacheReadTokens))
                 files.u32(index(record.model))
                 files.u32(index(record.project))
+                files.u32(index(record.projectParent))   // v4: the folder above the project's repo
                 if let id = record.messageID {
                     let utf8 = Array(id.utf8.prefix(Int(noID) - 1))
                     files.u16(UInt16(utf8.count))
@@ -152,7 +154,8 @@ enum UsageCacheCodec {
                     let input = Int(try reader.u32()), output = Int(try reader.u32())
                     let created = Int(try reader.u32()), read = Int(try reader.u32())
                     let model = Int(try reader.u32()), project = Int(try reader.u32())
-                    guard model < table.count, project < table.count else { throw DecodeError.malformed }
+                    let parent = Int(try reader.u32())
+                    guard model < table.count, project < table.count, parent < table.count else { throw DecodeError.malformed }
                     let idLength = try reader.u16()
                     let id: String? = idLength == noID ? nil : try reader.string(count: Int(idLength))
                     func name() throws -> String? {
@@ -172,7 +175,8 @@ enum UsageCacheCodec {
                     }
                     let record = UsageRecord(messageID: id, model: table[model], timestamp: stamp, inputTokens: input,
                                              outputTokens: output, cacheCreationTokens: created, cacheReadTokens: read,
-                                             project: table[project], attributionAgent: agent, attributionSkill: skill,
+                                             project: table[project], projectParent: table[parent],
+                                             attributionAgent: agent, attributionSkill: skill,
                                              attributionMcpServer: server, attributionPlugin: plugin,
                                              cliBinaries: binaries)
                     if position < committedCount { parse.committed.records.append(record) } else { parse.tail.records.append(record) }

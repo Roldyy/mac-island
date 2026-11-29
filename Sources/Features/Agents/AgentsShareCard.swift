@@ -7,7 +7,12 @@ struct ShareRow: Identifiable, Equatable {
     var tokens: Int
     var cost: Double
     var estimated: Bool
-    var id: String { name }
+    /// A project's parent folder, shown in grey before the name ("autres ›"). Empty for models and for a project
+    /// with no parent.
+    var prefix: String = ""
+    var id: String { prefix.isEmpty ? name : "\(prefix)\u{1F}\(name)" }
+    /// The row as one phrase: the tooltip, and what VoiceOver reads.
+    var fullName: String { prefix.isEmpty ? name : "\(prefix) › \(name)" }
 }
 
 /// "Modèles" and "Projets": colored dot and name (it takes every spare point), share bar, share, tokens and
@@ -54,10 +59,17 @@ struct AgentsShareCard: View {
         return GridRow {
             HStack(spacing: IslandSpacing.s) {
                 Circle().fill(tint).frame(width: 8, height: 8).accessibilityHidden(true)
+                // The parent folder in grey before the name, when there is room: a half-width card keeps the name
+                // alone (the tooltip still tells the whole phrase).
+                if !compact, !row.prefix.isEmpty {
+                    Text("\(row.prefix) ›").font(.islandCaption)
+                        .foregroundStyle(IslandPalette.textSecondary.color)
+                        .lineLimit(1).fixedSize()
+                }
                 Text(card == .models ? ModelFamily.displayName(row.name) : row.name)
                     .font(.islandCaptionEmphasis).foregroundStyle(IslandPalette.textPrimary.color)
                     .lineLimit(1).truncationMode(.tail)
-                    .help(row.name)
+                    .help(row.fullName)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !compact {
@@ -68,7 +80,7 @@ struct AgentsShareCard: View {
             column(UsageFormat.costShort(row.cost, estimated: row.estimated), primary: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.name)
+        .accessibilityLabel(row.fullName)
         .accessibilityValue("\(UsageFormat.percent(share)), \(UsageFormat.exactTokens(row.tokens)) tokens, \(UsageFormat.cost(row.cost, estimated: row.estimated))")
     }
 

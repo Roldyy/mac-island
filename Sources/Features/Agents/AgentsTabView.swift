@@ -167,7 +167,7 @@ struct AgentsPage: View {
             }, compact: paired)
         case .projects:
             AgentsShareCard(card: .projects, rows: summary.perProject.map {
-                ShareRow(name: $0.name, tokens: $0.tokens, cost: $0.cost, estimated: $0.estimated)
+                ShareRow(name: $0.name, tokens: $0.tokens, cost: $0.cost, estimated: $0.estimated, prefix: $0.parent)
             }, compact: paired)
         case .activity:
             AgentsActivityCard(heatmap: model.snapshot.heatmap,

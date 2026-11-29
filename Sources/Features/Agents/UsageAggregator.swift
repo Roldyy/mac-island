@@ -22,7 +22,9 @@ struct ProjectUsage: Equatable, Identifiable, Sendable {
     var tokens: Int
     var cost: Double
     var estimated: Bool
-    var id: String { name }
+    /// The folder above the project's repo ("autres" for "autres › mac-island"); empty for an older record.
+    var parent: String = ""
+    var id: String { parent.isEmpty ? name : "\(parent)\u{1F}\(name)" }
 }
 
 struct UsageSummary: Equatable, Sendable {
@@ -62,7 +64,9 @@ enum UsageAggregator {
         var days: [Date: Bucket] = [:]
         var hours: [Date: Bucket] = [:]
         var models: [String: (tokens: Int, cost: Double, estimated: Bool)] = [:]
-        var projects: [String: (tokens: Int, cost: Double, estimated: Bool)] = [:]
+        // Two repos with one name under different parents are two rows.
+        struct ProjectKey: Hashable { var parent: String; var name: String }
+        var projects: [ProjectKey: (tokens: Int, cost: Double, estimated: Bool)] = [:]
         var summary = UsageSummary()
         var slots = UsageTimeSlots(calendar: calendar)
         var kinds: [String: (price: ResolvedPrice, family: ModelFamily)] = [:]
@@ -97,12 +101,13 @@ enum UsageAggregator {
             m.tokens += tokens
             m.cost += cost
             models[record.model] = m
-            let name = record.project.isEmpty ? noProject : record.project
-            var p = projects[name] ?? (0, 0, false)
+            let key = record.project.isEmpty
+                ? ProjectKey(parent: "", name: noProject) : ProjectKey(parent: record.projectParent, name: record.project)
+            var p = projects[key] ?? (0, 0, false)
             p.tokens += tokens
             p.cost += cost
             if price.estimated { p.estimated = true }
-            projects[name] = p
+            projects[key] = p
         }
         func usage(_ buckets: [Date: Bucket]) -> [DayUsage] {
             buckets.map { key, bucket in
@@ -116,8 +121,12 @@ enum UsageAggregator {
             ModelUsage(model: $0.key, tokens: $0.value.tokens, cost: $0.value.cost, estimated: $0.value.estimated)
         }.sorted { $0.tokens != $1.tokens ? $0.tokens > $1.tokens : $0.model < $1.model }
         summary.perProject = projects.map {
-            ProjectUsage(name: $0.key, tokens: $0.value.tokens, cost: $0.value.cost, estimated: $0.value.estimated)
-        }.sorted { $0.cost != $1.cost ? $0.cost > $1.cost : $0.name < $1.name }
+            ProjectUsage(name: $0.key.name, tokens: $0.value.tokens, cost: $0.value.cost,
+                         estimated: $0.value.estimated, parent: $0.key.parent)
+        }.sorted {
+            if $0.cost != $1.cost { return $0.cost > $1.cost }
+            return $0.name != $1.name ? $0.name < $1.name : $0.parent < $1.parent
+        }
         return summary
     }
 }

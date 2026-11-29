@@ -172,8 +172,16 @@ struct ClaudeUsageSource: UsageSource {
             offset = cached.parse.committedOffset
             base = cached.parse
         }
-        guard let fresh = try? ClaudeUsageParser.parse(file: info.url, from: offset) else { return nil }
+        // A resumed read starts in the project the cached part ended in (names only: the "last project seen").
+        let seed = offset > 0 ? base.committed.records.last.flatMap { record in
+            record.project.isEmpty ? nil : ProjectLabel(name: record.project, parent: record.projectParent)
+        } : nil
+        guard let fresh = try? ClaudeUsageParser.parse(file: info.url, from: offset, seed: seed) else { return nil }
         base.committed.append(fresh.committed)
+        // The same fill-in a cold read does, over the cached part and the new one together.
+        if offset > 0, ClaudeUsageParser.isSubagentTranscript(info.url) {
+            ClaudeUsageParser.backfillLeading(&base.committed.records)
+        }
         base.tail = fresh.tail
         base.committedOffset = fresh.committedOffset
         return ReadOutcome(parse: base,
