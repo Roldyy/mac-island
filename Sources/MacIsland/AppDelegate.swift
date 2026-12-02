@@ -282,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsActions.register(readout: "clipboard.recentCount") { String(ClipboardFeature.recentCount) }
         SettingsActions.register(readout: "clipboard.plainPasteStatus") { ClipboardFeature.plainPasteStatus }
         installGestures(island: island, navigation: navigation, home: home)
+        AgentsFeature.accountReader = AgentsAccountBridge()   // MIS_0127: live limits and extra credit (get_usage)
         AgentsFeature.startResting()  // limits wing at rest, when notchIdleContent is "agents"
         startAmbientSources(live: live)
         self.island = island

@@ -1,9 +1,9 @@
 import Foundation
 
-/// The extra-usage credit (a monthly spending limit beyond the plan), as Claude Code last cached it in
-/// `~/.claude.json` (`cachedUsageUtilization.utilization.extra_usage`). Read from that file only: no network,
-/// no Keychain. The cache is as old as the last time Claude Code asked, so the age is part of the value and the
-/// page greys the numbers out once they are stale.
+/// The extra-usage credit (a monthly spending limit beyond the plan). Since MIS_0127 it comes from the account
+/// reading (`ClaudeAccountReading.extra`), with what Claude Code last cached in `~/.claude.json`
+/// (`cachedUsageUtilization.utilization.extra_usage`) as the fallback. The cache is as old as the last time
+/// Claude Code asked, so the age is part of the value and the page greys the numbers out once they are stale.
 ///
 /// INFERRED, not documented: amounts are minor units (`decimal_places` 2 -> cents). To check once against `/usage`.
 struct ExtraUsage: Equatable, Sendable {
@@ -36,9 +36,10 @@ struct ExtraUsage: Equatable, Sendable {
         return "il y a \(Int(seconds / 86_400)) j"
     }
 
-    /// What the gauge says besides the amounts. nil while the credit is on and not used up.
+    /// What the gauge says besides the amounts. nil while the credit is on and not used up. The account does not
+    /// say whether the cap is the member's or the organisation's: the wording stays neutral.
     var statusText: String? {
-        if limitReached { return "Plafond atteint" }
+        if limitReached { return "Plafond de dépense atteint" }
         if let reason = disabledReason {
             return reason == "org_spend_cap_reached" ? "Plafond de l’organisation atteint" : "Désactivé : \(reason)"
         }
@@ -49,6 +50,25 @@ struct ExtraUsage: Equatable, Sendable {
     var fill: Double {
         if limitReached { return 1 }
         return min(max((percent ?? 0) / 100, 0), 1)
+    }
+}
+
+extension ExtraUsage {
+    /// MIS_0127: the account reading first; else the `~/.claude.json` cache, which can be weeks old (Claude Code
+    /// rewrites it only when it asks the account) and so never says the credit is used up.
+    static func resolve(account: ClaudeAccountReading?, cache: ExtraUsage?) -> ExtraUsage? {
+        if let account, let extra = account.extra {
+            let divisor = pow(10.0, Double(extra.decimalPlaces ?? 2))
+            var percent = extra.utilization
+            let limit = extra.limitMinor.map { $0 / divisor }, used = extra.usedMinor.map { $0 / divisor }
+            if percent == nil, let limit, limit > 0, let used { percent = used / limit * 100 }
+            return ExtraUsage(isEnabled: extra.isEnabled, limit: limit, used: used, percent: percent,
+                              currency: extra.currency ?? cache?.currency ?? "EUR", limitReached: extra.isUsedUp,
+                              disabledReason: extra.isEnabled ? nil : extra.disabledReason, fetchedAt: account.receivedAt)
+        }
+        guard var cache else { return nil }
+        cache.limitReached = false
+        return cache
     }
 }
 

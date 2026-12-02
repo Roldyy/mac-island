@@ -202,9 +202,31 @@ enum AgentClaudeServer {
 
         func run(_ executable: URL, home: URL, environment: [String: String],
                  timeout: TimeInterval = AgentClaudeServer.timeout) -> Result<Summary, Failure> {
-            guard !lock.withLock({ cancelled }) else { return .failure(.unreachable) }
             let started = Date()
             let organization = AgentClaudeServer.organization(home: home)
+            return fetch(executable, home: home, environment: environment, timeout: timeout)
+                .flatMap { result in
+                    guard !self.lock.withLock({ self.cancelled }) else { return .failure(.unreachable) }
+                    guard result["rate_limits_available"] as? Bool == true else { return .failure(.needsSignIn) }
+                    let saved = AgentClaudeServer.profile(home: home)
+                    guard organization == saved.organization else { return .failure(.unreachable) }
+                    // A copy saved before this check began was answered in place
+                    // of the account, which was not reached.
+                    if let fetched = saved.usageFetched, started.timeIntervalSince(fetched) > AgentClaudeServer.reuse {
+                        return .failure(.unreachable)
+                    }
+                    guard let reading = AgentClaudeServer.limits(result, observed: min(Date(), saved.usageFetched ?? Date()))
+                    else { return .failure(.unreachable) }
+                    return .success(Summary(limits: reading, organization: organization))
+                }
+        }
+
+        /// MIS_0127: the raw `get_usage` answer, once Claude Code has exited (what it saved for this answer is on
+        /// disk). No freshness check here: `run` rejects an answer from the saved copy, while the Agents page's
+        /// bridge keeps it, dated by `profile(home:).usageFetched` and marked cached.
+        func fetch(_ executable: URL, home: URL, environment: [String: String],
+                   timeout: TimeInterval = AgentClaudeServer.timeout) -> Result<[String: Any], Failure> {
+            guard !lock.withLock({ cancelled }) else { return .failure(.unreachable) }
             let environment = AgentClaudeServer.environment(environment, home: home)
             let arguments = ["--print", "--input-format", "stream-json", "--output-format", "stream-json",
                 "--verbose", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--mcp-config",
@@ -228,22 +250,12 @@ enum AgentClaudeServer {
             return ask(channel, id: "usage", request: ["subtype": "get_usage", "skip_behaviors": true])
                 .flatMap { result in
                     guard !self.lock.withLock({ self.cancelled }) else { return .failure(.unreachable) }
-                    guard result["rate_limits_available"] as? Bool == true else { return .failure(.needsSignIn) }
                     // The saved copy is read once Claude Code has exited, so
                     // what it fetched for this answer is on disk.
                     channel.end()
                     channel.waitForExit(timeout: 3)
-                    let saved = AgentClaudeServer.profile(home: home)
-                    guard !self.lock.withLock({ self.cancelled }),
-                          organization == saved.organization else { return .failure(.unreachable) }
-                    // A copy saved before this check began was answered in place
-                    // of the account, which was not reached.
-                    if let fetched = saved.usageFetched, started.timeIntervalSince(fetched) > AgentClaudeServer.reuse {
-                        return .failure(.unreachable)
-                    }
-                    guard let reading = AgentClaudeServer.limits(result, observed: min(Date(), saved.usageFetched ?? Date()))
-                    else { return .failure(.unreachable) }
-                    return .success(Summary(limits: reading, organization: organization))
+                    guard !self.lock.withLock({ self.cancelled }) else { return .failure(.unreachable) }
+                    return .success(result)
                 }
         }
 

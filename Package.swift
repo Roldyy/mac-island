@@ -61,7 +61,7 @@ let package = Package(
         // FansFeature: the Fans bridge drives the helper through its `FanDriving` door (no dependency the other way).
         // ShellKit joins (MIS_0102) only for `Bridge/StatusChipsBridge.swift`, which conforms to its `StatusChipSource` contract;
         // no imported file imports it, and ShellKit still never imports PortKit (no cycle).
-        .target(name: "PortKit", dependencies: ["IslandKit", "IslandUI", "ShellKit", "FansFeature", "HIDEventSystem", "VMStatisticsCompat"], path: "Sources/PortKit"),
+        .target(name: "PortKit", dependencies: ["IslandKit", "IslandUI", "ShellKit", "FansFeature", "AgentsFeature", "HIDEventSystem", "VMStatisticsCompat"], path: "Sources/PortKit"),
 
         .executableTarget(name: "MacIsland", dependencies: [
             "PortKit",

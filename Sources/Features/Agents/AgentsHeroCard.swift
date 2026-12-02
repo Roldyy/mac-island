@@ -234,6 +234,14 @@ struct AgentsHeroCard: View {
             pills.append(Provenance(text: AgentsStrings.text("estimated"), symbol: "desktopcomputer", tint: IslandStatus.info.color,
                                     help: AgentsStrings.sessionEstimatedNote))
         }
+        if limits.source == .account, let date = limits.updated {
+            let text = limits.isAccountCached
+                ? AgentsStrings.accountCached
+                : AgentsStrings.account(updated: UsageFormat.relative(date, now: now))
+            pills.append(Provenance(text: text, symbol: "person.crop.circle.badge.checkmark",
+                                    tint: IslandPalette.textSecondary.color,
+                                    help: limits.isAccountCached ? AgentsStrings.accountCachedHelp : nil))
+        }
         if limits.source == .planFile, let date = limits.updated {
             let text = AgentsStrings.format("updatedFormat", UsageFormat.relative(date, now: now))
             pills.append(limits.isStale

@@ -39,7 +39,7 @@ struct ExtraUsageTests {
     @Test func aReachedLimitIsReportedAndShownAsFull() throws {
         let extra = try #require(ExtraUsageParser.parse(Self.json(reached: true, used: 5000)))
         #expect(extra.limitReached)
-        #expect(extra.statusText == "Plafond atteint")
+        #expect(extra.statusText == "Plafond de dépense atteint")
     }
 
     @Test func theRootReasonCountsOnlyWhenTheFeatureIsOff() throws {

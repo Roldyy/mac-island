@@ -87,7 +87,7 @@ struct AgentsPage: View {
 
     @ViewBuilder private var content: some View {
         let cards = model.visibleCards
-        if model.hasLoaded, model.status != .ready, model.status != .loading, model.limits.source != .planFile {
+        if model.hasLoaded, model.status != .ready, model.status != .loading, !model.limits.hasPlanNumbers {
             IslandEmptyState(symbol: "tray", message: AgentsStrings.text("empty"))
                 .frame(minHeight: 150)
         } else if cards.isEmpty {
@@ -120,7 +120,7 @@ struct AgentsPage: View {
             AgentsHeroCard(limits: model.limits, display: model.limitDisplay, now: model.now,
                            isLoaded: model.hasLoaded, ticking: isLive)
         }
-        if cards.contains(.spend) {
+        if AgentsCardLayout.showsTodayCard(cards: cards, period: model.period) {
             let today = model.snapshot.summary(for: .today)
             AgentsTodayCard(summary: today, hourly: Self.hourlyTokens(today, model: model),
                             isReady: model.isComplete(.today))

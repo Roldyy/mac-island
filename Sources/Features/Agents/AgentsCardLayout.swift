@@ -23,6 +23,12 @@ enum AgentsCardLayout {
     }
 
     /// What the page draws: ordered, not hidden, and without "Réinitialisations" when no Codex data exists.
+    /// MIS_0127: the "Aujourd'hui" card under the limits follows the spend card, and stays away when the chosen
+    /// period is already today (the spend card below says the same).
+    static func showsTodayCard(cards: [AgentsCard], period: UsagePeriod) -> Bool {
+        cards.contains(.spend) && period != .today
+    }
+
     static func visible(order: [AgentsCard], hidden: Set<AgentsCard>, hasCodexData: Bool) -> [AgentsCard] {
         order.filter { !hidden.contains($0) && ($0 != .resets || hasCodexData) }
     }

@@ -85,6 +85,10 @@ enum AgentsStrings {
     static let tokensToggle = "Jetons"
     static let costToggle = "Coût"
     static let renewsAt = "Renouvellement à"
+    /// MIS_0127: provenance of a live account reading (not in the parity table).
+    static func account(updated: String) -> String { "Compte Claude · " + updated }
+    static let accountCached = "Compte Claude · en cache"
+    static let accountCachedHelp = "Claude Code a peut-être répondu depuis sa copie enregistrée, jusqu’à une heure d’âge."
     static let working = "Travaille"
     static let waiting = "Attend"
     static let levelComfortable = "Confortable"

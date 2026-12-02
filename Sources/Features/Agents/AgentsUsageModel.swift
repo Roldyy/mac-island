@@ -11,7 +11,8 @@ import SwiftUI
 final class AgentsUsageModel {
     static let shared = AgentsUsageModel(
         settings: AgentsSettings(store: AppDefaults.make() ?? .standard),
-        sources: [ClaudeUsageSource(store: .default), CodexUsageSource()])
+        sources: [ClaudeUsageSource(store: .default), CodexUsageSource()],
+        account: AgentsAccountPoller.shared)
 
     private(set) var snapshot = UsageSnapshot()
     private(set) var status = AgentsDataStatus.loading
@@ -24,10 +25,12 @@ final class AgentsUsageModel {
     private(set) var lastFileCount = 0
     private(set) var malformedLines = 0
     private(set) var unreadableFiles = 0
-    private(set) var limits = LimitsState()
+    /// The limits from the Claude app's file and the logs; `limits` lays a fresh account reading over them.
+    private(set) var fileLimits = LimitsState()
     private(set) var plan: PlanTier?
-    /// MIS_0120: the extra-usage credit from Claude Code's cache (nil when the file has none).
-    private(set) var extraUsage: ExtraUsage?
+    /// MIS_0120: the extra-usage credit from Claude Code's cache (nil when the file has none). Only a fallback
+    /// since MIS_0127: `extraUsage` prefers the account reading.
+    private(set) var cachedExtraUsage: ExtraUsage?
     private(set) var lastRefresh: Date?
     /// Bound to the picker; `persistPeriod()` writes it back.
     var period: UsagePeriod
@@ -48,6 +51,8 @@ final class AgentsUsageModel {
     /// Test override. nil in the app: the warm-up asks the shared monitor, it never reads session files itself.
     @ObservationIgnored private let sessionProbe: (@Sendable () -> Bool)?
     @ObservationIgnored private let liveSessions: @MainActor () -> [ClaudeSession]
+    /// nil in tests that do not cover the account: the page then shows the file and the log estimate only.
+    @ObservationIgnored private let account: AgentsAccountPoller?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var refreshIsInteractive = false
     @ObservationIgnored private var warmup: Task<Void, Never>?
@@ -61,8 +66,10 @@ final class AgentsUsageModel {
          calendar: Calendar = UsageFormat.calendar,
          clock: @escaping @Sendable () -> Date = { Date() },
          sessionProbe: (@Sendable () -> Bool)? = nil,
-         liveSessions: @escaping @MainActor () -> [ClaudeSession] = { ClaudeLiveMonitor.shared.sessions }) {
+         liveSessions: @escaping @MainActor () -> [ClaudeSession] = { ClaudeLiveMonitor.shared.sessions },
+         account: AgentsAccountPoller? = nil) {
         self.settings = settings
+        self.account = account
         self.period = settings.period
         self.cardOrder = settings.cardOrder
         self.hiddenCards = settings.hiddenCards
@@ -81,6 +88,12 @@ final class AgentsUsageModel {
 
     /// The model's clock: the page draws "in 40 min" from it, so a snapshot can pin the time.
     var now: Date { clock() }
+
+    /// What the "Limites" card shows: a fresh account reading when there is one, else the file and the logs.
+    var limits: LimitsState { fileLimits.merged(account: account?.latest, now: now) }
+
+    /// The extra-usage credit: the account reading first, the `~/.claude.json` cache as a dimmed fallback.
+    var extraUsage: ExtraUsage? { ExtraUsage.resolve(account: account?.latest, cache: cachedExtraUsage) }
 
     var summary: UsageSummary { snapshot.summary(for: period) }
 
@@ -129,7 +142,7 @@ final class AgentsUsageModel {
         let limitSource = limitSource, planLoader = planLoader, extraSource = extraSource
         // One small file read (the cache is as old as Claude Code's last ask): off the main actor, before the logs.
         let extra = await Task.detached(priority: .utility) { extraSource.load() }.value
-        if extra != extraUsage { extraUsage = extra }
+        if extra != cachedExtraUsage { cachedExtraUsage = extra }
         // Newest state wins: a consumer that is behind never queues stale snapshots.
         let (stream, continuation) = AsyncStream.makeStream(of: UsageUpdate.self, bufferingPolicy: .bufferingNewest(1))
         let worker = Task.detached(priority: .utility) {
@@ -147,7 +160,7 @@ final class AgentsUsageModel {
     }
 
     private func apply(_ update: UsageUpdate) {
-        if update.limits != limits { limits = update.limits }
+        if update.limits != fileLimits { fileLimits = update.limits }
         if update.plan != plan { plan = update.plan }
         guard let next = update.snapshot else { return }
         let animation = IslandMotion.animation(IslandMotion.standard, reduceMotion: SystemDisplayOptions().current.reduceMotion)
@@ -171,7 +184,7 @@ final class AgentsUsageModel {
                  hasLoaded: Bool = true, coverage: UsageCoverage = .complete, isRefreshing: Bool = false) {
         self.isRefreshing = isRefreshing
         self.snapshot = snapshot
-        self.limits = limits
+        self.fileLimits = limits
         self.plan = plan
         self.status = status
         self.hasLoaded = hasLoaded
@@ -205,8 +218,12 @@ final class AgentsUsageModel {
         return liveSessions().contains { $0.state == .working || $0.state == .waiting }
     }
 
-    /// The page is on screen: refresh now (joins a read in flight) and keep refreshing while it stays.
-    func pageDidAppear() { visibleCount += 1 }
+    /// The page is on screen: refresh now (joins a read in flight) and keep refreshing while it stays. The
+    /// account is asked at once too, at most once a minute.
+    func pageDidAppear() {
+        visibleCount += 1
+        account?.refreshIfDue(pageVisible: true)
+    }
 
     /// The page left the screen. A read the page itself started is stopped; the warm-up's is left alone.
     func pageDidDisappear() {
@@ -217,6 +234,7 @@ final class AgentsUsageModel {
     /// Refresh now, then every `interval` seconds. Cancelled by SwiftUI when the view disappears.
     func refreshWhileVisible(every interval: Duration = .seconds(60)) async {
         while !Task.isCancelled {
+            account?.refreshIfDue(pageVisible: true)
             await refresh(interactive: true)
             try? await Task.sleep(for: interval)
         }

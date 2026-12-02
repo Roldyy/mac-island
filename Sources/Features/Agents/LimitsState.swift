@@ -70,8 +70,9 @@ enum LimitLevel: Equatable, Sendable {
     }
 }
 
-/// Where the limits came from. Never a guess: `none` shows the waiting line.
-enum LimitsSource: Equatable, Sendable { case planFile, estimatedFromLogs, none }
+/// Where the limits came from. Never a guess: `none` shows the waiting line. `account`: Claude Code's
+/// `get_usage` (MIS_0127).
+enum LimitsSource: Equatable, Sendable { case planFile, estimatedFromLogs, account, none }
 
 /// Everything the "Limites" card and the closed island need. Pure: built from the file sample, the
 /// 5-hour block counted in the logs and the clock. No percentage is ever derived from a token budget.
@@ -83,6 +84,39 @@ struct LimitsState: Equatable, Sendable {
     var extraUsage: Int?
     /// A row of a plan-file state that fell back to the log estimate (its reading predates the window).
     var hasEstimatedRow = false
+    /// An account reading that may come from Claude Code's saved copy rather than the account.
+    var isAccountCached = false
+
+    /// Percentages read from the plan (the Claude app's file or the account), which the page shows even when
+    /// no usage log exists on this Mac.
+    var hasPlanNumbers: Bool { source == .planFile || source == .account }
+
+    /// An account reading younger than this replaces the Claude app's file and the log estimate.
+    static let accountFreshness: TimeInterval = 10 * 60
+    static let weekLength: TimeInterval = 7 * 86_400
+
+    /// Lays a fresh account reading over this state. A reading that shows a block stays in charge until the
+    /// window renews, however old: nothing is asked during a block, and the block is the one thing to show.
+    func merged(account: ClaudeAccountReading?, now: Date) -> LimitsState {
+        guard let account else { return self }
+        let age = now.timeIntervalSince(account.receivedAt)
+        let blocked = ClaudeAccountBlock.until(account, now: now) != nil
+        guard age >= 0, age < Self.accountFreshness || blocked else { return self }
+        func row(_ kind: LimitRow.Kind, _ window: ClaudeAccountReading.Window?, length: TimeInterval) -> LimitRow? {
+            guard let window else { return nil }
+            // A window that renewed since the reading says nothing about the one open now.
+            if let end = window.resetsAt, end <= now { return nil }
+            let elapsed = window.resetsAt.flatMap { Self.elapsedFraction(now: now, start: $0.addingTimeInterval(-length), end: $0) }
+            return LimitRow(kind: kind, usedPercent: Int(window.usedPercent.rounded()), elapsed: elapsed,
+                            renewal: window.resetsAt)
+        }
+        let rows = [row(.session, account.fiveHour, length: UsageBlocks.length),
+                    row(.weekly, account.sevenDay, length: Self.weekLength)].compactMap { $0 }
+        guard !rows.isEmpty else { return self }
+        return LimitsState(rows: rows, source: .account, updated: account.receivedAt, isStale: false,
+                           extraUsage: account.extra?.utilization.map { Int($0.rounded()) } ?? extraUsage,
+                           hasEstimatedRow: false, isAccountCached: account.isCached)
+    }
 
     /// Share of a window elapsed at `now`, nil when the bounds do not make a window.
     static func elapsedFraction(now: Date, start: Date, end: Date) -> Double? {
