@@ -23,6 +23,7 @@ struct ShelfView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var clearButtonHovered = false
     @State private var shareButtonHovered = false
+    @State private var secureZipButtonHovered = false
     /// The system share sheet points at a real view, which SwiftUI does not
     /// hand out; this invisible one sits behind the share button.
     @State private var shareAnchor = ShelfSharePickerAnchor.Anchor()
@@ -167,9 +168,25 @@ struct ShelfView: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             shareButton
+            secureZipButton
             clearButton
         }
         .frame(minHeight: 30)
+    }
+
+    private var secureZipButton: some View {
+        let enabled = shelf.hasFilesForActions
+        let hovered = secureZipButtonHovered && enabled
+        return Button { SecureZipPresenter.shared.start() } label: {
+            footerButtonFace(systemImage: "lock.doc", tint: .accentColor, hovered: hovered)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(hovered ? Color.accentColor : Color.secondary)
+        .opacity(enabled ? 1 : 0.4)
+        .onHover { secureZipButtonHovered = $0 }
+        .disabled(!enabled)
+        .help(SecureZipStrings.buttonHelp)
+        .accessibilityLabel(SecureZipStrings.menuTitle)
     }
 
     private var shareButton: some View {

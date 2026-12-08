@@ -593,6 +593,13 @@ final class ShelfTileView: NSView, NSDraggingSource {
         }
 
         menu.addItem(sharePresenter.shareMenuItem(for: urls, title: strings.shelfActionShare))
+
+        let securezip = NSMenuItem(title: SecureZipStrings.menuTitle,
+                                   action: #selector(createSecureZip),
+                                   keyEquivalent: "")
+        securezip.target = self
+        securezip.image = NSImage(systemSymbolName: "lock.doc", accessibilityDescription: nil)
+        menu.addItem(securezip)
         menu.addItem(.separator())
 
         let reveal = NSMenuItem(title: strings.cleanerRevealInFinder,
@@ -641,6 +648,11 @@ final class ShelfTileView: NSView, NSDraggingSource {
 
     @objc private func toggleBatchExpansion() {
         ShelfService.shared.toggleBatchExpansion(item.id)
+    }
+
+    /// This tile, or the selection it belongs to: the same targets as Open and Share. Never the whole shelf.
+    @objc private func createSecureZip() {
+        SecureZipPresenter.shared.start(urls: ShelfService.shared.fileURLsForActions(startingAt: item))
     }
 
     @objc private func openFiles() {

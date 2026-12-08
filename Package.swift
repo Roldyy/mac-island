@@ -13,6 +13,8 @@ let package = Package(
     dependencies: [
         // MIT. Pinned exactly: the terminal is the one place a dependency upgrade can break typing.
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
+        // MIT (minizip: zlib). WinZip AES-256 writer for the shelf's protected ZIP: macOS has no AES zip tool, and ditto cannot encrypt.
+        .package(url: "https://github.com/ZipArchive/ZipArchive.git", exact: "2.6.0"),
     ],
     targets: [
         .target(name: "SettingsKit"),
@@ -61,7 +63,10 @@ let package = Package(
         // FansFeature: the Fans bridge drives the helper through its `FanDriving` door (no dependency the other way).
         // ShellKit joins (MIS_0102) only for `Bridge/StatusChipsBridge.swift`, which conforms to its `StatusChipSource` contract;
         // no imported file imports it, and ShellKit still never imports PortKit (no cycle).
-        .target(name: "PortKit", dependencies: ["IslandKit", "IslandUI", "ShellKit", "FansFeature", "AgentsFeature", "HIDEventSystem", "VMStatisticsCompat"], path: "Sources/PortKit"),
+        .target(name: "PortKit", dependencies: [
+            "IslandKit", "IslandUI", "ShellKit", "FansFeature", "AgentsFeature", "HIDEventSystem", "VMStatisticsCompat",
+            .product(name: "ZipArchive", package: "ZipArchive"),
+        ], path: "Sources/PortKit"),
 
         .executableTarget(name: "MacIsland", dependencies: [
             "PortKit",
@@ -89,7 +94,9 @@ let package = Package(
         .testTarget(name: "FansFeatureTests", dependencies: ["FansFeature"], path: "Tests/FansTests"),
         .testTarget(name: "MonitorFeatureTests", dependencies: ["MonitorFeature"], path: "Tests/MonitorTests"),
         .testTarget(name: "CommandBarFeatureTests", dependencies: ["CommandBarFeature"], path: "Tests/CommandBarTests"),
-        .testTarget(name: "ShelfFeatureTests", dependencies: ["ShelfFeature", "PortKit"], path: "Tests/ShelfTests"),
+        .testTarget(name: "ShelfFeatureTests", dependencies: [
+            "ShelfFeature", "PortKit", .product(name: "ZipArchive", package: "ZipArchive"),
+        ], path: "Tests/ShelfTests"),
         .testTarget(name: "KeepAwakeFeatureTests", dependencies: ["KeepAwakeFeature", "PortKit"], path: "Tests/KeepAwakeTests"),
         .testTarget(name: "NowPlayingFeatureTests", dependencies: ["NowPlayingFeature"], path: "Tests/NowPlayingTests"),
         .testTarget(name: "FinderFeatureTests", dependencies: ["FinderFeature"], path: "Tests/FinderTests"),

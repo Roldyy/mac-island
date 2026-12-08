@@ -288,6 +288,12 @@ private struct ShelfIslandStrip: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.7))
                     Spacer()
+                    Button(SecureZipStrings.menuTitle, systemImage: "lock.doc") { SecureZipPresenter.shared.start() }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(shelf.hasFilesForActions ? 0.7 : 0.3))
+                        .disabled(!shelf.hasFilesForActions)
+                        .help(SecureZipStrings.buttonHelp)
                     Button(l10n.s.shelfClearAll, systemImage: "trash") { shelf.clear() }
                         .buttonStyle(.plain)
                         .font(.caption)
