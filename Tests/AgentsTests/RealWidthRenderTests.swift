@@ -129,7 +129,8 @@ import Testing
         for (name, sample) in states {
             let state = LimitsState.resolve(sample: sample, block: snapshot.block, weekTokens: snapshot.week.tokens, now: Self.now)
             for width in Self.widths {
-                let card = AgentsHeroCard(limits: state, display: .remaining, now: Self.now, isLoaded: true, ticking: false)
+                let card = AgentsHeroCard(limits: state, display: .remaining, now: Self.now, isLoaded: true, ticking: false,
+                                          identity: ClaudeIdentity(name: "Ada Lovelace", email: "ada.lovelace.with.a.long.address@example.com"))
                 let fit = Self.size(card, width: width - 24)
                 // Squeezed text wraps and the card grows past the stacked layout (ring over its words, about 250 pt).
                 #expect(fit.height <= 280, "\(name) \(Int(width)) pt: hero is \(Int(fit.height)) pt tall")

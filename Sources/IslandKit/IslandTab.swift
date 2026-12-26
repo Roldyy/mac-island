@@ -24,11 +24,16 @@ public struct IslandActions {
     public var focusKeyboard: @MainActor () -> Void
     /// Give the keyboard back and close the island.
     public var close: @MainActor () -> Void
+    /// While true, and while the island has the keyboard, the pointer leaving does not close it. For a page that is
+    /// used from the keyboard (the search); give it back when the page goes away.
+    public var holdOpen: @MainActor (Bool) -> Void
 
     public init(focusKeyboard: @escaping @MainActor () -> Void = {},
-                close: @escaping @MainActor () -> Void = {}) {
+                close: @escaping @MainActor () -> Void = {},
+                holdOpen: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.focusKeyboard = focusKeyboard
         self.close = close
+        self.holdOpen = holdOpen
     }
 }
 

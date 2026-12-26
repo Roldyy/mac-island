@@ -13,6 +13,8 @@ struct AgentsHeroCard: View {
     let isLoaded: Bool
     /// False in snapshots: the countdown then stays on `now`.
     var ticking = true
+    /// The signed-in Claude account, nil when unknown.
+    var identity: ClaudeIdentity?
 
     static let ringSize: CGFloat = 96
 
@@ -25,6 +27,7 @@ struct AgentsHeroCard: View {
     var body: some View {
         let tint = session.flatMap { $0.isPending ? nil : Self.tint($0) } ?? IslandPalette.accent.color
         VStack(alignment: .leading, spacing: IslandSpacing.m) {
+            if let identity { accountLine(identity) }
             if limits.rows.isEmpty {
                 HStack(alignment: .center, spacing: IslandSpacing.m) { placeholder }
             } else {
@@ -43,6 +46,16 @@ struct AgentsHeroCard: View {
             .clipShape(RoundedRectangle(cornerRadius: IslandRadius.medium, style: .continuous)))
         .opacity(limits.isStale ? 0.85 : 1)
         .islandAnimation(.easeInOut(duration: 0.35), value: limits.rows)
+    }
+
+    /// Whose limits these are. One line: a long address is cut in the middle, the tooltip has it whole.
+    private func accountLine(_ identity: ClaudeIdentity) -> some View {
+        Label(identity.label, systemImage: "person.crop.circle")
+            .font(.islandCaptionEmphasis)
+            .foregroundStyle(IslandPalette.textSecondary.color)
+            .lineLimit(1).truncationMode(.middle)
+            .help([identity.label, identity.organization].compactMap { $0 }.joined(separator: "\n"))
+            .accessibilityLabel("Compte Claude connecté : \(identity.label)")
     }
 
     private func rings(stacked: Bool) -> some View {

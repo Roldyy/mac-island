@@ -12,7 +12,8 @@ final class AgentsUsageModel {
     static let shared = AgentsUsageModel(
         settings: AgentsSettings(store: AppDefaults.make() ?? .standard),
         sources: [ClaudeUsageSource(store: .default), CodexUsageSource()],
-        account: AgentsAccountPoller.shared)
+        account: AgentsAccountPoller.shared,
+        identityLoader: { ClaudeIdentity.load() })
 
     private(set) var snapshot = UsageSnapshot()
     private(set) var status = AgentsDataStatus.loading
@@ -28,6 +29,8 @@ final class AgentsUsageModel {
     /// The limits from the Claude app's file and the logs; `limits` lays a fresh account reading over them.
     private(set) var fileLimits = LimitsState()
     private(set) var plan: PlanTier?
+    /// The signed-in Claude account, read again at each refresh so a change of account shows within a minute.
+    private(set) var identity: ClaudeIdentity?
     /// MIS_0120: the extra-usage credit from Claude Code's cache (nil when the file has none). Only a fallback
     /// since MIS_0127: `extraUsage` prefers the account reading.
     private(set) var cachedExtraUsage: ExtraUsage?
@@ -46,6 +49,8 @@ final class AgentsUsageModel {
     @ObservationIgnored private let limitSource: PlanLimitSource
     @ObservationIgnored private let extraSource: ExtraUsageSource
     @ObservationIgnored private let planLoader: @Sendable () -> PlanTier?
+    /// nil in tests: no fixture may ever draw the real account.
+    @ObservationIgnored private let identityLoader: (@Sendable () -> ClaudeIdentity?)?
     @ObservationIgnored private let calendar: Calendar
     @ObservationIgnored private let clock: @Sendable () -> Date
     /// Test override. nil in the app: the warm-up asks the shared monitor, it never reads session files itself.
@@ -67,8 +72,10 @@ final class AgentsUsageModel {
          clock: @escaping @Sendable () -> Date = { Date() },
          sessionProbe: (@Sendable () -> Bool)? = nil,
          liveSessions: @escaping @MainActor () -> [ClaudeSession] = { ClaudeLiveMonitor.shared.sessions },
-         account: AgentsAccountPoller? = nil) {
+         account: AgentsAccountPoller? = nil,
+         identityLoader: (@Sendable () -> ClaudeIdentity?)? = nil) {
         self.settings = settings
+        self.identityLoader = identityLoader
         self.account = account
         self.period = settings.period
         self.cardOrder = settings.cardOrder
@@ -143,6 +150,10 @@ final class AgentsUsageModel {
         // One small file read (the cache is as old as Claude Code's last ask): off the main actor, before the logs.
         let extra = await Task.detached(priority: .utility) { extraSource.load() }.value
         if extra != cachedExtraUsage { cachedExtraUsage = extra }
+        if let identityLoader {
+            let found = await Task.detached(priority: .utility) { identityLoader() }.value
+            if found != identity { identity = found }
+        }
         // Newest state wins: a consumer that is behind never queues stale snapshots.
         let (stream, continuation) = AsyncStream.makeStream(of: UsageUpdate.self, bufferingPolicy: .bufferingNewest(1))
         let worker = Task.detached(priority: .utility) {

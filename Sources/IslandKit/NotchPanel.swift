@@ -68,10 +68,13 @@ public final class IslandController {
     private var screen: NSScreen
     private let followsScreenChanges: Bool
     private var screenObserver: NSObjectProtocol?
+    private var keyObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var isShown = false
     private var isOpen = false
     private var closeWork: DispatchWorkItem?
+    /// Set by a page used from the keyboard (`IslandActions.holdOpen`).
+    private var isHeldOpen = false
     private var settleTask: Task<Void, Never>?
     private var layout = ActivityLayout.empty
     private var layoutSubscription: AnyCancellable?
@@ -91,13 +94,19 @@ public final class IslandController {
         self.followsScreenChanges = screen == nil
         let actions = IslandActions(
             focusKeyboard: { [weak self] in self?.focusKeyboard() },
-            close: { [weak self] in self?.close() })
+            close: { [weak self] in self?.close() },
+            holdOpen: { [weak self] in self?.isHeldOpen = $0 })
         let host = NSHostingView(
             rootView: NotchBackdrop(content: content()).environmentObject(state).environment(\.islandActions, actions))
         // The panel is sized by the controller only: no min/max/intrinsic size feedback from the content.
         host.sizingOptions = []
         panel.contentView = host
         installHoverTracking(in: host)
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keyboardLost() }
+        }
         AmbientClock.shared.follow(panel)
         updateNotchMetrics()
         applyFrame(closedFrame, display: false)
@@ -126,6 +135,7 @@ public final class IslandController {
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
@@ -246,11 +256,15 @@ public final class IslandController {
     public func close() {
         guard isOpen else { return }
         isOpen = false
+        isHeldOpen = false
         AmbientClock.shared.setIslandOpen(false)
         hoverTracker?.refresh()
         state.isOpen = false
         panel.acceptsKeyboard = false
         panel.resignKey()
+        // Closed from the keyboard with the pointer on the page: no exit event follows, and a stale "inside" would make
+        // the next hover do nothing.
+        pointerInside = isPointerInZone
         move(to: closedFrame)
     }
 
@@ -280,20 +294,29 @@ public final class IslandController {
     private var hoverTracker: HoverTrackingView?
     private var pointerInside = false
 
+    /// Open: the whole panel. Closed: the wings and the notch strip.
+    private var isPointerInZone: Bool {
+        IslandHoverRegion.zone(closedFrame: closedFrame, panelFrame: panel.frame, isOpen: isOpen).contains(NSEvent.mouseLocation)
+    }
+
     private func pointerMoved() {
-        // Open: stay open over the whole panel. Closed: react to the wings and the notch strip.
-        let zone = IslandHoverRegion.zone(closedFrame: closedFrame, panelFrame: panel.frame, isOpen: isOpen)
-        let inside = zone.contains(NSEvent.mouseLocation)
+        let inside = isPointerInZone
         guard inside != pointerInside else { return }
         pointerInside = inside
         hoverChanged(inside: inside)
+    }
+
+    /// The island was held open by the keyboard and lost it (a click in another app): close, unless the pointer is on it.
+    private func keyboardLost() {
+        guard IslandHoldPolicy.closesOnKeyboardLoss(isOpen: isOpen, pointerInside: isPointerInZone) else { return }
+        close()
     }
 
     fileprivate func hoverChanged(inside: Bool) {
         closeWork?.cancel()
         if inside {
             open()
-        } else {
+        } else if IslandHoldPolicy.closesOnPointerExit(held: isHeldOpen, hasKeyboard: panel.isKeyWindow) {
             // Short grace period so the island does not flicker when the pointer grazes the edge.
             let work = DispatchWorkItem { [weak self] in
                 Task { @MainActor in self?.close() }

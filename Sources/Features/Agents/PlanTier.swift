@@ -1,7 +1,7 @@
 import Foundation
 
 /// The subscription plan, for the "x times the price of ..." line. Only the rate-limit tier string of
-/// `~/.claude.json` (`oauthAccount.userRateLimitTier`) is read: no name, e-mail or id ever leaves the file.
+/// `~/.claude.json` (`oauthAccount.userRateLimitTier`) is read here (the account name shown on the limits card is `ClaudeIdentity`).
 /// Prices are USD per month and UNVERIFIED against Anthropic's list.
 struct PlanTier: Equatable, Sendable {
     var name: String

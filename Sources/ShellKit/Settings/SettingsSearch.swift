@@ -23,9 +23,11 @@ public enum SettingsSearch {
     public static func filter(_ pages: [SettingsPage], query: String) -> [SettingsPage] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return pages }
-        return pages.enumerated()
-            .map { (offset: $0.offset, page: $0.element, score: score($0.element, query: trimmed)) }
-            .filter { $0.score > 0 }
+        // Typed step by step: as one chain the compiler gives up on it.
+        let scored: [(offset: Int, page: SettingsPage, score: Int)] = pages.enumerated().map { offset, page in
+            (offset: offset, page: page, score: score(page, query: trimmed))
+        }
+        return scored.filter { $0.score > 0 }
             .sorted { $0.score != $1.score ? $0.score > $1.score : $0.offset < $1.offset }
             .map(\.page)
     }

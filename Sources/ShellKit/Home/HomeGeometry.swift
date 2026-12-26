@@ -48,6 +48,13 @@ public enum HomeGeometry {
     public static let pageBodyWidth: CGFloat = 592
     static let exploreHeader: CGFloat = 30
 
+    /// The search page: its field, one result, and how many results show before it scrolls. The size never follows the
+    /// results, so the island does not move while typing.
+    static let searchField: CGFloat = 32
+    static let searchRow: CGFloat = 40
+    static let searchRows = 7
+    static let searchMinimumWidth: CGFloat = 480
+
     public static func tileColumns(for mode: IslandSizeMode, width: Double) -> Int {
         switch mode {
         case .compact: 4
@@ -118,6 +125,11 @@ public enum HomeGeometry {
     public static func exploreBody(home: CGSize, itemCount: Int, columns: Int, band: CGFloat) -> CGSize {
         let rows = exploreRows(itemCount: itemCount, columns: columns)
         return CGSize(width: home.width, height: band + exploreHeader + CGFloat(rows) * tileRow + bottomPadding + gap)
+    }
+
+    public static func searchBody(home: CGSize, band: CGFloat) -> CGSize {
+        CGSize(width: max(home.width, searchMinimumWidth),
+               height: band + bandGap + searchField + gap + CGFloat(searchRows) * searchRow + bottomPadding)
     }
 
     /// A page keeps its own height (`ShellLayout.openHeight`); its header lives inside it.

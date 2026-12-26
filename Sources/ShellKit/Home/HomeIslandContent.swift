@@ -59,6 +59,7 @@ struct HomeIslandContent: View {
                 switch context.navigation.route {
                 case .home: HomeView(context: context, isActive: isOpen).padding(.top, HomeGeometry.bandGap).transition(.identity)
                 case .explore: if isLive { ExploreView(context: context).transition(.identity) } else { Color.clear }
+                case .search: if isLive { IslandSearchView(context: context).transition(.identity) } else { Color.clear }
                 case .page(let id): if isLive { HomePageView(tabID: id, context: context).transition(.identity) } else { Color.clear }
                 }
             }
@@ -102,7 +103,12 @@ struct HomeIslandContent: View {
     /// The strip behind the hardware notch. Alerts and the Claude pill sit to its right.
     private var band: some View {
         HStack(spacing: 0) {
-            Color.clear.frame(maxWidth: .infinity)
+            HStack(spacing: 0) {
+                if context.navigation.route != .search { IslandSearchPill(context: context) }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, IslandSpacing.l - 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: notchWidth)
             HStack(spacing: IslandSpacing.s) {
                 if let alert = context.alert() {
@@ -155,6 +161,7 @@ struct HomeIslandContent: View {
         Button(route == .explore ? "Retour" : "Explorer", systemImage: "square.grid.2x2") {
             context.navigation.toggleExplore()
         }
+        Button("Rechercher…", systemImage: "magnifyingglass") { context.navigation.openSearch() }
         Button("Réglages…", systemImage: "gearshape") { context.openSettings() }
         Divider()
         Menu("Taille") {

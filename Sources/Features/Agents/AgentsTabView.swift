@@ -118,7 +118,7 @@ struct AgentsPage: View {
     @ViewBuilder private func glance(_ cards: [AgentsCard]) -> some View {
         if cards.contains(.limits) {
             AgentsHeroCard(limits: model.limits, display: model.limitDisplay, now: model.now,
-                           isLoaded: model.hasLoaded, ticking: isLive)
+                           isLoaded: model.hasLoaded, ticking: isLive, identity: model.identity)
         }
         if AgentsCardLayout.showsTodayCard(cards: cards, period: model.period) {
             let today = model.snapshot.summary(for: .today)

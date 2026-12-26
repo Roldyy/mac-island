@@ -76,6 +76,8 @@ public struct IslandShellView: View {
         .onChange(of: context.panelSize) { _, size in context.onOpenSize(size) }
         .onChange(of: state.isOpen) { _, open in
             if open {
+                // Back within the close animation: the old search page is still mounted, without its hold on the island.
+                if context.navigation.route == .search { context.navigation.goHome() }
                 contentLive = true
                 context.onOpenSize(context.panelSize)
                 runAfterFirstFrames()
@@ -87,7 +89,11 @@ public struct IslandShellView: View {
                 stripLive = true
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(IslandRevealCurve.settleDelay))
-                    if !state.isOpen { contentLive = false }
+                    if !state.isOpen {
+                        contentLive = false
+                        // A search is asked once: the next hover opens the home, without taking the keyboard.
+                        if context.navigation.route == .search { context.navigation.goHome() }
+                    }
                 }
             }
         }

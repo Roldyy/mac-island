@@ -37,13 +37,14 @@ import Testing
             context.navigation.route = .home
             let home = context.panelSize
             var seen: [CGSize] = []
-            for step: IslandRoute in [.explore, .home, .page("agents"), .home, .page("terminal"), .explore, .home] {
+            for step: IslandRoute in [.explore, .home, .search, .home, .page("agents"), .home, .page("terminal"), .explore, .home] {
                 context.navigation.route = step
                 let size = context.panelSize
                 seen.append(size)
                 #expect(size == context.home.panelSize(body: context.bodySize), "\(mode) \(step)")
                 switch step {
                 case .home: #expect(size == home, "\(mode): home size after a detour")
+                case .search: #expect(context.bodySize == HomeGeometry.searchBody(home: context.home.homeBody, band: context.home.bandHeight))
                 case .explore: #expect(context.bodySize.width == context.home.homeBody.width)
                 case .page(let id):
                     #expect(context.bodySize == HomeGeometry.pageBody(sectionHeight: ShellLayout.openHeight(forSection: id)))
@@ -51,7 +52,7 @@ import Testing
             }
             // The sequence is the same the second time round: no state is kept between routes.
             var again: [CGSize] = []
-            for step: IslandRoute in [.explore, .home, .page("agents"), .home, .page("terminal"), .explore, .home] {
+            for step: IslandRoute in [.explore, .home, .search, .home, .page("agents"), .home, .page("terminal"), .explore, .home] {
                 context.navigation.route = step
                 again.append(context.panelSize)
             }

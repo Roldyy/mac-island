@@ -55,6 +55,8 @@ public struct ShellContext {
     public var statusTemperature: (@MainActor () -> Double?)?
     /// Called when the "Charge" chip stops (the island closed), so whatever `statusTemperature` took is given back.
     public var statusTemperatureStop: (@MainActor () -> Void)?
+    /// The live global shortcuts the search shows next to its results. ShellKit cannot import PortKit, so the app fills it.
+    public var searchShortcuts: @MainActor () -> [SearchShortcut]
 
     public init(tabs: [IslandTab], registry: FeatureRegistry, navigation: ShellNavigation,
                 quickAccess: QuickAccessModel,
@@ -75,7 +77,9 @@ public struct ShellContext {
                 openSettingsPage: (@MainActor (String) -> Void)? = nil,
                 statusSources: @escaping @MainActor () -> [any StatusChipSource] = { [] },
                 statusTemperature: (@MainActor () -> Double?)? = nil,
-                statusTemperatureStop: (@MainActor () -> Void)? = nil) {
+                statusTemperatureStop: (@MainActor () -> Void)? = nil,
+                searchShortcuts: @escaping @MainActor () -> [SearchShortcut] = { [] }) {
+        self.searchShortcuts = searchShortcuts
         self.dockExtras = dockExtras ?? DockCommandRegistry()
         self.statusSources = statusSources
         self.statusTemperature = statusTemperature

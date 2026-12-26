@@ -18,6 +18,8 @@ extension ShellContext {
             // The Explorer lists the same tiles as the home (hidden ones too) at the home's width and columns.
             return HomeGeometry.exploreBody(home: home.homeBody, itemCount: tileItems(showHidden: true).count,
                                             columns: home.tileColumns, band: band)
+        case .search:
+            return HomeGeometry.searchBody(home: home.homeBody, band: band)
         case .page(let id):
             return HomeGeometry.pageBody(sectionHeight: ShellLayout.openHeight(forSection: id))
         }

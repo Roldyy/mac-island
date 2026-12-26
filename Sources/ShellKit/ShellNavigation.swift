@@ -4,6 +4,8 @@ import Observation
 public enum IslandRoute: Equatable, Sendable {
     case home
     case explore
+    /// The search over every function, setting and shortcut. Left as soon as the island closes.
+    case search
     /// A feature tab id (also a feature id).
     case page(String)
 }
@@ -27,6 +29,8 @@ public final class ShellNavigation {
     }
 
     public func goHome() { route = .home }
+
+    public func openSearch() { route = .search }
 
     /// The Explorer button toggles the grid.
     public func toggleExplore() { route = route == .explore ? .home : .explore }
