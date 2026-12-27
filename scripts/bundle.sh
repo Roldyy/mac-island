@@ -28,9 +28,20 @@ APP="build/Mac Island.app"
 APP_ID="be.roldy.macisland"
 HELPER_ID="be.roldy.macisland.fanhelper"
 
+# A Mac with the Command Line Tools only has no Metal compiler for the default build system, and its newest
+# SDK can miss the SwiftUI macro plugin: use the native build system and the 26.5 SDK there.
+SWIFT_FLAGS=()
+if [[ "$(xcode-select -p)" == */CommandLineTools ]]; then
+  SWIFT_FLAGS+=(--build-system native)
+  SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+  if [ -z "${SDKROOT:-}" ] && [ -d "$SDK" ]; then export SDKROOT="$SDK"; fi
+fi
+# .build can be a link to another Mac's home folder (synced checkout): build next to this user's caches then.
+if [ -L .build ] && [ ! -e .build ]; then SWIFT_FLAGS+=(--scratch-path "$HOME/Library/Caches/mac-island-build-local"); fi
+
 echo "==> swift build -c release"
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)"
+swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
+BIN="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
 
 echo "==> assembling $APP"
 rm -rf "$APP"

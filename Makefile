@@ -24,9 +24,7 @@ bundle:
 	scripts/bundle.sh
 
 install: bundle
-	-pkill -x MacIsland
-	rm -rf "/Applications/Mac Island.app"
-	cp -R "$(APP)" "/Applications/Mac Island.app"
+	scripts/install.sh
 	open "/Applications/Mac Island.app"
 
 uninstall:
